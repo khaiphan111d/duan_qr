@@ -77,6 +77,7 @@
         <button class="small secondary" onclick="duplicateActivity()">Nhân bản</button>
         <button class="small danger" onclick="deleteActivity()">Xóa</button>
         <button class="small secondary" onclick="refreshResults()">Xem kết quả</button>
+        <button class="small" onclick="exportExcel()">Xuất Excel</button>
       </div>
 
       <h3>Thêm câu hỏi</h3>
@@ -319,6 +320,23 @@ async function refreshResults() {
       box.appendChild(div);
     }
   });
+}
+
+async function exportExcel() {
+  if (!currentId) return;
+  const r = await fetch('/api/activities/' + currentId + '/export', { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) { alert('Không xuất được file Excel'); return; }
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const cd = r.headers.get('Content-Disposition') || '';
+  const m = cd.match(/filename="([^"]+)"/);
+  a.href = url;
+  a.download = m ? m[1] : 'ket-qua.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 async function loadAttendance() {

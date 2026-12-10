@@ -10,6 +10,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const QRCode = require('qrcode');
 const { createStore } = require('./src/store');
+const { buildExportWorkbook } = require('./src/export');
 
 const PORT = process.env.PORT || 3000;
 
@@ -350,6 +351,24 @@ async function main() {
 
   app.get('/api/activities/:id/results', auth, loadOwnedActivity, async (req, res) => {
     res.json({ results: await buildResults(req.activity.id) });
+  });
+
+  // --- Xuat Excel (admin, chi chu hoat dong) ---
+  app.get('/api/activities/:id/export', auth, loadOwnedActivity, async (req, res) => {
+    try {
+      const a = req.activity;
+      const questions = await store.listQuestions(a.id);
+      const responses = await store.listResponses(a.id);
+      const attendance = await store.listAttendance(a.id);
+      const buf = await buildExportWorkbook({ activity: a, questions, responses, attendance });
+      const filename = `ket-qua-${a.code}.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(Buffer.from(buf));
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: 'Khong xuat duoc file Excel' });
+    }
   });
 
   // --- Diem danh ---
