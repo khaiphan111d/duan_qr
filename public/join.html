@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tham gia — SMART INTERACTION</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="container">
+  <div class="card" id="loading"><p>Đang tải hoạt động…</p></div>
+
+  <div class="card hidden" id="joinBox">
+    <h1 id="actTitle"></h1>
+    <p><span class="badge" id="actType"></span> <span class="badge" id="actStatus"></span></p>
+    <p class="muted" id="actDesc"></p>
+    <div id="nameBox">
+      <input id="name" placeholder="Nhập tên của bạn">
+      <button onclick="enterActivity()">Vào hoạt động</button>
+      <p class="err" id="err"></p>
+    </div>
+    <div id="contentBox" class="hidden"></div>
+    <div id="doneBox" class="hidden"></div>
+  </div>
+</div>
+<script>
+const code = location.pathname.split('/').pop().toUpperCase();
+let activity = null, questions = [], myName = '';
+
+const TYPE_LABEL = { quiz: 'Trắc nghiệm', survey: 'Khảo sát', poll: 'Bình chọn', qa: 'Hỏi đáp', attendance: 'Điểm danh' };
+
+async function load() {
+  const r = await fetch('/api/join/' + code);
+  const d = await r.json();
+  document.getElementById('loading').classList.add('hidden');
+  if (!r.ok) {
+    document.getElementById('joinBox').classList.remove('hidden');
+    document.getElementById('joinBox').innerHTML = '<h1>Không tìm thấy hoạt động</h1><p class="muted">Kiểm tra lại mã tham gia nhé.</p><button onclick="location.href=\'/\'">Về trang chủ</button>';
+    return;
+  }
+  activity = d.activity; questions = d.questions;
+  document.getElementById('joinBox').classList.remove('hidden');
+  document.getElementById('actTitle').textContent = activity.title;
+  document.getElementById('actType').textContent = TYPE_LABEL[activity.type] || activity.type;
+  const st = document.getElementById('actStatus');
+  st.textContent = activity.status === 'open' ? 'Đang mở' : activity.status === 'closed' ? 'Đã đóng' : 'Bản nháp';
+  st.classList.add(activity.status);
+  document.getElementById('actDesc').textContent = activity.description || '';
+  if (activity.status !== 'open') {
+    document.getElementById('nameBox').innerHTML = '<p class="muted">Hoạt động này hiện không mở để tham gia.</p>';
+    return;
+  }
+  if (d.alreadySubmitted) {
+    document.getElementById('nameBox').classList.add('hidden');
+    showDone('Trình duyệt này đã nộp bài cho hoạt động này rồi.');
+    return;
+  }
+  if (activity.type === 'attendance') {
+    document.getElementById('nameBox').querySelector('button').textContent = 'Điểm danh';
+  }
+}
+
+async function enterActivity() {
+  myName = document.getElementById('name').value.trim();
+  if (!myName) { document.getElementById('err').textContent = 'Nhập tên của bạn trước nhé.'; return; }
+  const r = await fetch('/api/join/' + code, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: myName }),
+  });
+  const d = await r.json();
+  if (!r.ok) { document.getElementById('err').textContent = d.error || 'Lỗi'; return; }
+  document.getElementById('nameBox').classList.add('hidden');
+  if (activity.type === 'attendance') return doAttendance();
+  if (activity.type === 'qa') return renderQA();
+  renderQuestions();
+}
+
+async function doAttendance() {
+  const r = await fetch('/api/activities/' + activity.id + '/attendance', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: myName }),
+  });
+  const d = await r.json();
+  const box = document.getElementById('contentBox');
+  box.classList.remove('hidden');
+  if (!r.ok) { box.innerHTML = '<p class="err">' + (d.error || 'Lỗi') + '</p>'; return; }
+  const t = new Date(d.attendance.createdAt).toLocaleString('vi-VN');
+  box.innerHTML = '<div class="center"><h2>✔ Điểm danh thành công</h2><p><b>' + esc(myName) + '</b></p><p class="muted">' + t + '</p></div>';
+}
+
+function renderQA() {
+  const box = document.getElementById('contentBox');
+  box.classList.remove('hidden');
+  box.innerHTML = '<h2>Đặt câu hỏi</h2>'
+    + '<textarea id="qaText" placeholder="Nhập câu hỏi của bạn…"></textarea>'
+    + '<button onclick="sendQA()">Gửi câu hỏi</button><p class="ok" id="qaOk"></p>'
+    + '<p class="muted">Chức năng hỏi đáp đầy đủ (xem + vote câu hỏi) sẽ có ở bản sau. Bản MVP này ghi nhận câu hỏi của bạn vào phần trả lời.</p>';
+}
+
+async function sendQA() {
+  const text = document.getElementById('qaText').value.trim();
+  if (!text) return;
+  const r = await fetch('/api/activities/' + activity.id + '/responses', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: myName, answers: [{ questionId: 'qa', answer: text }] }),
+  });
+  const d = await r.json();
+  document.getElementById('qaOk').textContent = r.ok ? 'Đã gửi câu hỏi, cảm ơn bạn!' : (d.error || 'Lỗi');
+  if (r.ok) document.getElementById('qaText').value = '';
+}
+
+function renderQuestions() {
+  const box = document.getElementById('contentBox');
+  box.classList.remove('hidden');
+  if (!questions.length) { box.innerHTML = '<p class="muted">Hoạt động này chưa có câu hỏi nào.</p>'; return; }
+  let html = '';
+  questions.forEach((q, i) => {
+    html += '<div class="item"><h3>Câu ' + (i + 1) + ': ' + esc(q.content) + '</h3>';
+    if (q.qtype === 'single' || q.qtype === 'poll') {
+      q.options.forEach((o, j) => {
+        html += '<label class="opt"><input type="radio" name="q_' + q.id + '" value="' + j + '"> ' + esc(o) + '</label>';
+      });
+    } else if (q.qtype === 'multiple') {
+      q.options.forEach((o, j) => {
+        html += '<label class="opt"><input type="checkbox" name="q_' + q.id + '" value="' + j + '"> ' + esc(o) + '</label>';
+      });
+    } else if (q.qtype === 'scale') {
+      html += '<div class="row">';
+      for (let v = 1; v <= 5; v++) {
+        html += '<label class="opt center"><input type="radio" name="q_' + q.id + '" value="' + v + '"> ' + v + '</label>';
+      }
+      html += '</div><p class="muted">1 = rất không hài lòng, 5 = rất hài lòng</p>';
+    } else {
+      html += '<textarea id="q_' + q.id + '" placeholder="Nhập câu trả lời…"></textarea>';
+    }
+    html += '</div>';
+  });
+  html += '<button onclick="submitAnswers()">Nộp bài</button><p class="err" id="subErr"></p>';
+  box.innerHTML = html;
+}
+
+async function submitAnswers() {
+  const answers = [];
+  for (const q of questions) {
+    if (q.qtype === 'single') {
+      const sel = document.querySelector('input[name="q_' + q.id + '"]:checked');
+      if (!sel) { document.getElementById('subErr').textContent = 'Bạn còn câu chưa trả lời.'; return; }
+      answers.push({ questionId: q.id, answer: Number(sel.value) });
+    } else if (q.qtype === 'multiple') {
+      const sels = [...document.querySelectorAll('input[name="q_' + q.id + '"]:checked')].map(e => Number(e.value));
+      if (!sels.length) { document.getElementById('subErr').textContent = 'Bạn còn câu chưa trả lời.'; return; }
+      answers.push({ questionId: q.id, answer: sels });
+    } else if (q.qtype === 'scale') {
+      const sel = document.querySelector('input[name="q_' + q.id + '"]:checked');
+      if (!sel) { document.getElementById('subErr').textContent = 'Bạn còn câu chưa trả lời.'; return; }
+      answers.push({ questionId: q.id, answer: Number(sel.value) });
+    } else {
+      const v = document.getElementById('q_' + q.id).value.trim();
+      if (!v) { document.getElementById('subErr').textContent = 'Bạn còn câu chưa trả lời.'; return; }
+      answers.push({ questionId: q.id, answer: v });
+    }
+  }
+  const r = await fetch('/api/activities/' + activity.id + '/responses', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: myName, answers }),
+  });
+  const d = await r.json();
+  if (!r.ok) { document.getElementById('subErr').textContent = d.error || 'Lỗi'; return; }
+  document.getElementById('contentBox').classList.add('hidden');
+  let msg = 'Đã nộp bài, cảm ơn bạn ' + esc(myName) + '!';
+  if (activity.type === 'quiz') msg += '<br>Điểm của bạn: <b>' + d.score + ' / ' + d.total + '</b>';
+  showDone(msg);
+  if (activity.showResults) loadPublicResults();
+}
+
+async function loadPublicResults() {
+  const r = await fetch('/api/join/' + code + '/results');
+  if (!r.ok) return;
+  const d = await r.json();
+  const box = document.getElementById('doneBox');
+  let html = '<h3>Kết quả tổng hợp</h3><p class="muted">' + d.results.participants + ' người đã tham gia</p>';
+  d.results.questions.forEach((item, i) => {
+    html += '<p><b>Câu ' + (i + 1) + ':</b> ' + esc(item.question.content) + '</p>';
+    if (item.counts) {
+      item.counts.forEach(c => { html += '<p>' + esc(c.option) + ': ' + c.count + ' lượt</p>'; });
+    }
+  });
+  box.innerHTML += html;
+}
+
+function showDone(html) {
+  const box = document.getElementById('doneBox');
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="card center"><h2>✔ ' + html + '</h2></div>';
+}
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+load();
+</script>
+</body>
+</html>

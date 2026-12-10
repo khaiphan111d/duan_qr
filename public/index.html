@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SMART INTERACTION — Tương tác số thông minh</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="container">
+  <div class="card center">
+    <h1>SMART INTERACTION</h1>
+    <p class="muted">Kết nối nhanh – Tương tác thông minh – Dữ liệu tức thời</p>
+    <p>Tương tác số cho lớp học, hội nghị và sự kiện: trắc nghiệm, khảo sát, bình chọn, hỏi đáp, điểm danh bằng mã QR.</p>
+  </div>
+
+  <div class="card">
+    <h2>Tham gia hoạt động</h2>
+    <p class="muted">Nhập mã tham gia mà người tổ chức cung cấp (ví dụ: ABC123) hoặc quét mã QR.</p>
+    <div class="row">
+      <input id="code" placeholder="Nhập mã tham gia" maxlength="6" style="text-transform:uppercase">
+      <button onclick="goJoin()">Tham gia</button>
+    </div>
+    <p class="err" id="err"></p>
+  </div>
+
+  <div class="card">
+    <h2>Bạn là người tổ chức?</h2>
+    <p class="muted">Đăng nhập để tạo hoạt động, quản lý câu hỏi và xem kết quả theo thời gian thực.</p>
+    <button onclick="location.href='/admin'">Vào trang quản trị</button>
+  </div>
+
+  <div class="card">
+    <h2>Hoạt động hỗ trợ</h2>
+    <p>✔ Trắc nghiệm có chấm điểm &nbsp; ✔ Khảo sát &nbsp; ✔ Bình chọn<br>
+    ✔ Hỏi đáp &nbsp; ✔ Điểm danh bằng QR &nbsp; ✔ Thống kê tức thời</p>
+    <p class="muted">Người tham gia không cần cài ứng dụng, chỉ cần điện thoại có mạng.</p>
+  </div>
+</div>
+<script>
+function goJoin() {
+  const code = document.getElementById('code').value.trim().toUpperCase();
+  if (!code) { document.getElementById('err').textContent = 'Nhập mã tham gia trước nhé.'; return; }
+  location.href = '/join/' + encodeURIComponent(code);
+}
+document.getElementById('code').addEventListener('keydown', e => { if (e.key === 'Enter') goJoin(); });
+</script>
+</body>
+</html>

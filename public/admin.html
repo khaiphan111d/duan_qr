@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quản trị — SMART INTERACTION</title>
+<link rel="stylesheet" href="/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="container">
+  <div class="card center">
+    <h1>Trang quản trị</h1>
+    <p class="muted">SMART INTERACTION — dành cho người tổ chức</p>
+    <p><a href="/">← Về trang chủ</a></p>
+  </div>
+
+  <!-- Dang nhap / dang ky -->
+  <div class="card" id="authCard">
+    <div class="tabs">
+      <button id="tabLogin" onclick="showTab('login')">Đăng nhập</button>
+      <button id="tabRegister" class="secondary" onclick="showTab('register')">Đăng ký</button>
+    </div>
+    <div id="loginBox">
+      <input id="loginEmail" type="email" placeholder="Email">
+      <input id="loginPass" type="password" placeholder="Mật khẩu">
+      <button onclick="doLogin()">Đăng nhập</button>
+    </div>
+    <div id="registerBox" class="hidden">
+      <input id="regName" placeholder="Tên của bạn">
+      <input id="regEmail" type="email" placeholder="Email">
+      <input id="regPass" type="password" placeholder="Mật khẩu (từ 6 ký tự)">
+      <button onclick="doRegister()">Đăng ký</button>
+    </div>
+    <p class="err" id="authErr"></p>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="dash" class="hidden">
+    <div class="card">
+      <div class="row">
+        <div><b id="userName"></b><br><span class="muted" id="userEmail"></span></div>
+        <button class="secondary small" onclick="logout()">Đăng xuất</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Tạo hoạt động mới</h2>
+      <input id="newTitle" placeholder="Tiêu đề hoạt động (vd: Kiểm tra 15 phút chương 3)">
+      <textarea id="newDesc" placeholder="Mô tả (không bắt buộc)"></textarea>
+      <select id="newType">
+        <option value="quiz">Trắc nghiệm (chấm điểm)</option>
+        <option value="survey">Khảo sát</option>
+        <option value="poll">Bình chọn</option>
+        <option value="qa">Hỏi đáp</option>
+        <option value="attendance">Điểm danh</option>
+      </select>
+      <label class="opt"><input type="checkbox" id="newShow"> Cho người tham gia xem kết quả tổng hợp</label>
+      <button onclick="createActivity()">Tạo hoạt động</button>
+      <p class="err" id="createErr"></p>
+    </div>
+
+    <div class="card">
+      <h2>Hoạt động của bạn</h2>
+      <div id="actList"><p class="muted">Đang tải…</p></div>
+    </div>
+
+    <div class="card hidden" id="detailCard">
+      <h2 id="detailTitle"></h2>
+      <p><span class="badge" id="detailType"></span> <span class="badge" id="detailStatus"></span></p>
+      <p>Mã tham gia: <span class="big-code" id="detailCode"></span></p>
+      <p class="center"><img class="qr" id="detailQr" alt="Mã QR tham gia"></p>
+      <p class="muted center" id="detailLink"></p>
+      <div class="row">
+        <button class="small" id="btnOpen" onclick="setStatus('open')">Mở hoạt động</button>
+        <button class="small secondary" id="btnClose" onclick="setStatus('closed')">Đóng hoạt động</button>
+        <button class="small secondary" onclick="duplicateActivity()">Nhân bản</button>
+        <button class="small danger" onclick="deleteActivity()">Xóa</button>
+        <button class="small secondary" onclick="refreshResults()">Xem kết quả</button>
+      </div>
+
+      <h3>Thêm câu hỏi</h3>
+      <textarea id="qContent" placeholder="Nội dung câu hỏi"></textarea>
+      <select id="qType" onchange="qTypeChanged()">
+        <option value="single">Trắc nghiệm 1 đáp án</option>
+        <option value="multiple">Trắc nghiệm nhiều đáp án</option>
+        <option value="scale">Thang điểm 1–5</option>
+        <option value="text">Tự luận ngắn</option>
+      </select>
+      <div id="qOptions">
+        <input class="qOpt" placeholder="Lựa chọn 1">
+        <input class="qOpt" placeholder="Lựa chọn 2">
+        <input class="qOpt" placeholder="Lựa chọn 3 (không bắt buộc)">
+        <input class="qOpt" placeholder="Lựa chọn 4 (không bắt buộc)">
+        <input id="qCorrect" type="number" min="0" placeholder="Số thứ tự đáp án đúng (0 = lựa chọn 1)">
+      </div>
+      <div class="row">
+        <input id="qPoints" type="number" min="0" value="1" placeholder="Điểm">
+        <button onclick="addQuestion()">Thêm câu hỏi</button>
+      </div>
+      <p class="err" id="qErr"></p>
+      <div id="qList"></div>
+
+      <h3>Kết quả</h3>
+      <p class="muted" id="resSummary"></p>
+      <div id="charts"></div>
+
+      <h3>Danh sách điểm danh</h3>
+      <div id="attList"><p class="muted">Chưa có ai điểm danh.</p></div>
+    </div>
+  </div>
+</div>
+
+<script>
+let token = localStorage.getItem('si_token') || '';
+let currentId = null;
+let charts = [];
+
+const TYPE_LABEL = { quiz: 'Trắc nghiệm', survey: 'Khảo sát', poll: 'Bình chọn', qa: 'Hỏi đáp', attendance: 'Điểm danh' };
+
+function showTab(t) {
+  document.getElementById('loginBox').classList.toggle('hidden', t !== 'login');
+  document.getElementById('registerBox').classList.toggle('hidden', t !== 'register');
+  document.getElementById('tabLogin').classList.toggle('secondary', t !== 'login');
+  document.getElementById('tabRegister').classList.toggle('secondary', t !== 'register');
+}
+
+function api(path, opts) {
+  opts = opts || {};
+  opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  if (token) opts.headers.Authorization = 'Bearer ' + token;
+  return fetch(path, opts);
+}
+
+async function doLogin() {
+  const email = document.getElementById('loginEmail').value.trim();
+  const password = document.getElementById('loginPass').value;
+  const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+  const d = await r.json();
+  if (!r.ok) { document.getElementById('authErr').textContent = d.error || 'Lỗi'; return; }
+  token = d.token; localStorage.setItem('si_token', token);
+  enterDash(d.user);
+}
+
+async function doRegister() {
+  const name = document.getElementById('regName').value.trim();
+  const email = document.getElementById('regEmail').value.trim();
+  const password = document.getElementById('regPass').value;
+  const r = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password }) });
+  const d = await r.json();
+  if (!r.ok) { document.getElementById('authErr').textContent = d.error || 'Lỗi'; return; }
+  token = d.token; localStorage.setItem('si_token', token);
+  enterDash(d.user);
+}
+
+function logout() {
+  token = ''; localStorage.removeItem('si_token');
+  document.getElementById('dash').classList.add('hidden');
+  document.getElementById('authCard').classList.remove('hidden');
+}
+
+function enterDash(user) {
+  document.getElementById('authCard').classList.add('hidden');
+  document.getElementById('dash').classList.remove('hidden');
+  document.getElementById('userName').textContent = user.name;
+  document.getElementById('userEmail').textContent = user.email;
+  loadActivities();
+}
+
+async function loadActivities() {
+  const r = await api('/api/activities');
+  const d = await r.json();
+  if (!r.ok) { logout(); return; }
+  const list = document.getElementById('actList');
+  if (!d.activities.length) { list.innerHTML = '<p class="muted">Chưa có hoạt động nào. Tạo hoạt động đầu tiên ở trên nhé.</p>'; return; }
+  list.innerHTML = d.activities.map(a =>
+    '<div class="item"><h3>' + esc(a.title) + '</h3>'
+    + '<p><span class="badge">' + (TYPE_LABEL[a.type] || a.type) + '</span> '
+    + '<span class="badge ' + a.status + '">' + (a.status === 'open' ? 'Đang mở' : a.status === 'closed' ? 'Đã đóng' : 'Bản nháp') + '</span> '
+    + 'Mã: <b>' + a.code + '</b></p>'
+    + '<button class="small" onclick="openDetail(\'' + a.id + '\')">Quản lý</button></div>'
+  ).join('');
+}
+
+async function createActivity() {
+  const title = document.getElementById('newTitle').value.trim();
+  const description = document.getElementById('newDesc').value.trim();
+  const type = document.getElementById('newType').value;
+  const showResults = document.getElementById('newShow').checked;
+  const r = await api('/api/activities', { method: 'POST', body: JSON.stringify({ title, description, type, showResults }) });
+  const d = await r.json();
+  if (!r.ok) { document.getElementById('createErr').textContent = d.error || 'Lỗi'; return; }
+  document.getElementById('newTitle').value = '';
+  document.getElementById('newDesc').value = '';
+  document.getElementById('createErr').textContent = '';
+  loadActivities();
+  openDetail(d.activity.id);
+}
+
+async function openDetail(id) {
+  currentId = id;
+  const r = await api('/api/activities/' + id);
+  const d = await r.json();
+  if (!r.ok) return;
+  const a = d.activity;
+  document.getElementById('detailCard').classList.remove('hidden');
+  document.getElementById('detailTitle').textContent = a.title;
+  document.getElementById('detailType').textContent = TYPE_LABEL[a.type] || a.type;
+  const st = document.getElementById('detailStatus');
+  st.textContent = a.status === 'open' ? 'Đang mở' : a.status === 'closed' ? 'Đã đóng' : 'Bản nháp';
+  st.className = 'badge ' + a.status;
+  document.getElementById('detailCode').textContent = a.code;
+  document.getElementById('detailQr').src = '/api/activities/' + a.id + '/qr?' + Date.now();
+  document.getElementById('detailLink').textContent = location.origin + '/join/' + a.code;
+  document.getElementById('detailCard').scrollIntoView({ behavior: 'smooth' });
+  loadQuestions();
+  refreshResults();
+  loadAttendance();
+}
+
+async function setStatus(status) {
+  await api('/api/activities/' + currentId, { method: 'PUT', body: JSON.stringify({ status }) });
+  loadActivities();
+  openDetail(currentId);
+}
+
+async function duplicateActivity() {
+  const r = await api('/api/activities/' + currentId + '/duplicate', { method: 'POST' });
+  const d = await r.json();
+  if (r.ok) { loadActivities(); openDetail(d.activity.id); }
+}
+
+async function deleteActivity() {
+  if (!confirm('Xóa hoạt động này và toàn bộ câu hỏi, kết quả?')) return;
+  await api('/api/activities/' + currentId, { method: 'DELETE' });
+  document.getElementById('detailCard').classList.add('hidden');
+  currentId = null;
+  loadActivities();
+}
+
+function qTypeChanged() {
+  const t = document.getElementById('qType').value;
+  document.getElementById('qOptions').classList.toggle('hidden', t === 'scale' || t === 'text');
+}
+
+async function loadQuestions() {
+  const r = await api('/api/activities/' + currentId + '/questions');
+  const d = await r.json();
+  const list = document.getElementById('qList');
+  if (!d.questions.length) { list.innerHTML = '<p class="muted">Chưa có câu hỏi nào.</p>'; return; }
+  list.innerHTML = d.questions.map((q, i) =>
+    '<div class="item"><h3>Câu ' + (i + 1) + ': ' + esc(q.content) + '</h3>'
+    + '<p class="muted">' + q.qtype + (q.points ? ' • ' + q.points + ' điểm' : '') + '</p>'
+    + (q.options || []).map((o, j) => '<p>' + j + '. ' + esc(o) + (q.correct === j || (Array.isArray(q.correct) && q.correct.includes(j)) ? ' ✔' : '') + '</p>').join('')
+    + '<button class="small danger" onclick="deleteQuestion(\'' + q.id + '\')">Xóa câu</button></div>'
+  ).join('');
+}
+
+async function addQuestion() {
+  const content = document.getElementById('qContent').value.trim();
+  const qtype = document.getElementById('qType').value;
+  let options = [], correct = null;
+  if (qtype === 'single' || qtype === 'multiple') {
+    options = [...document.querySelectorAll('.qOpt')].map(e => e.value.trim()).filter(Boolean);
+    const c = document.getElementById('qCorrect').value;
+    correct = qtype === 'single' ? (c === '' ? null : Number(c)) : (c === '' ? [] : [Number(c)]);
+  }
+  const points = Number(document.getElementById('qPoints').value) || 0;
+  const r = await api('/api/activities/' + currentId + '/questions', {
+    method: 'POST', body: JSON.stringify({ content, qtype, options, correct, points }),
+  });
+  const d = await r.json();
+  if (!r.ok) { document.getElementById('qErr').textContent = d.error || 'Lỗi'; return; }
+  document.getElementById('qContent').value = '';
+  document.getElementById('qErr').textContent = '';
+  loadQuestions();
+}
+
+async function deleteQuestion(qid) {
+  await api('/api/activities/' + currentId + '/questions/' + qid, { method: 'DELETE' });
+  loadQuestions();
+}
+
+async function refreshResults() {
+  if (!currentId) return;
+  const r = await api('/api/activities/' + currentId + '/results');
+  const d = await r.json();
+  if (!r.ok) return;
+  const res = d.results;
+  document.getElementById('resSummary').textContent =
+    res.participants + ' người đã tham gia • ' + res.totalResponses + ' lượt trả lời'
+    + (res.maxScore ? ' • Điểm trung bình: ' + (res.avgScore === null ? '—' : res.avgScore.toFixed(1) + ' / ' + res.maxScore) : '');
+  charts.forEach(c => c.destroy());
+  charts = [];
+  const box = document.getElementById('charts');
+  box.innerHTML = '';
+  res.questions.forEach((item, i) => {
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.innerHTML = '<h3>Câu ' + (i + 1) + ': ' + esc(item.question.content) + '</h3>'
+      + '<p class="muted">' + item.answered + ' người đã trả lời'
+      + (item.correctCount !== undefined && item.question.qtype !== 'scale' && item.question.qtype !== 'text'
+        ? ' • ' + item.correctCount + ' trả lời đúng' : '')
+      + (item.avgScore !== null && item.avgScore !== undefined ? ' • Trung bình: ' + item.avgScore.toFixed(1) + '/5' : '')
+      + '</p>';
+    if (item.counts) {
+      const cv = document.createElement('canvas');
+      div.appendChild(cv);
+      box.appendChild(div);
+      charts.push(new Chart(cv, {
+        type: 'bar',
+        data: { labels: item.counts.map(c => c.option), datasets: [{ label: 'Số lượt chọn', data: item.counts.map(c => c.count) }] },
+        options: { responsive: true, plugins: { legend: { display: false } } },
+      }));
+    } else if (item.textAnswers) {
+      div.innerHTML += item.textAnswers.slice(0, 20).map(t => '<p>• ' + esc(t) + '</p>').join('') || '<p class="muted">Chưa có câu trả lời.</p>';
+      box.appendChild(div);
+    } else {
+      box.appendChild(div);
+    }
+  });
+}
+
+async function loadAttendance() {
+  const r = await api('/api/activities/' + currentId + '/attendance');
+  const d = await r.json();
+  const list = document.getElementById('attList');
+  if (!r.ok || !d.attendance.length) { list.innerHTML = '<p class="muted">Chưa có ai điểm danh.</p>'; return; }
+  list.innerHTML = '<table><tr><th>Tên</th><th>Thời gian</th></tr>'
+    + d.attendance.map(a => '<tr><td>' + esc(a.name) + '</td><td>' + new Date(a.createdAt).toLocaleString('vi-VN') + '</td></tr>').join('') + '</table>';
+}
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// Tu dong dang nhap lai neu da co token
+(async () => {
+  if (!token) return;
+  const r = await api('/api/auth/me');
+  const d = await r.json();
+  if (r.ok) enterDash(d.user);
+  else { token = ''; localStorage.removeItem('si_token'); }
+})();
+
+// Tu dong cap nhat ket qua moi 5 giay khi dang mo chi tiet
+setInterval(() => { if (currentId && !document.getElementById('detailCard').classList.contains('hidden')) { refreshResults(); loadAttendance(); } }, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,383 @@
+// server.js — SMART INTERACTION (MVP)
+// Backend: Node.js + Express. Luu tru: Postgres (khi co DATABASE_URL)
+// hoac bo nho tam (khi chua cau hinh) — xem src/store.js.
+
+const path = require('path');
+const crypto = require('crypto');
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const QRCode = require('qrcode');
+const { createStore } = require('./src/store');
+
+const PORT = process.env.PORT || 3000;
+
+// JWT_SECRET: neu chua cau hinh thi sinh ngau nhien moi lan khoi dong
+// (token cu mat hieu luc khi restart) — KHONG hard-code secret.
+let JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  JWT_SECRET = crypto.randomBytes(32).toString('hex');
+  console.warn('[WARN] JWT_SECRET chua cau hinh, da sinh tam thoi — token se het hieu luc khi restart.');
+}
+
+const ACT_TYPES = ['quiz', 'survey', 'poll', 'qa', 'attendance'];
+const ACT_STATUS = ['draft', 'open', 'closed'];
+const Q_TYPES = ['single', 'multiple', 'scale', 'text'];
+
+function publicUser(u) {
+  return { id: u.id, email: u.email, name: u.name };
+}
+
+function publicActivity(a) {
+  return {
+    id: a.id, title: a.title, description: a.description, type: a.type,
+    code: a.code, status: a.status, showResults: a.showResults,
+    startsAt: a.startsAt, endsAt: a.endsAt, createdAt: a.createdAt,
+  };
+}
+
+function publicQuestion(q, withAnswer) {
+  const out = {
+    id: q.id, content: q.content, qtype: q.qtype,
+    options: q.options || [], points: q.points || 0,
+  };
+  if (withAnswer) out.correct = q.correct ?? null;
+  return out;
+}
+
+// Cham diem 1 cau trac nghiem. answer: so (single/scale) | mang so (multiple) | chuoi (text)
+function scoreQuestion(q, answer) {
+  if (q.qtype === 'single') {
+    return answer === q.correct ? (q.points || 0) : 0;
+  }
+  if (q.qtype === 'multiple') {
+    if (!Array.isArray(answer) || !Array.isArray(q.correct)) return 0;
+    const a = [...answer].sort().join(',');
+    const c = [...q.correct].sort().join(',');
+    return a === c ? (q.points || 0) : 0;
+  }
+  return 0; // scale / text khong cham diem
+}
+
+async function main() {
+  const store = await createStore();
+  console.log(`[INFO] Che do luu tru: ${store.mode}`);
+
+  const app = express();
+  app.use(express.json());
+  app.use(cookieParser());
+
+  // Cookie phien danh cho nguoi tham gia (chan gui trung 1 trinh duyet)
+  app.use((req, res, next) => {
+    let sid = req.cookies && req.cookies.si_sid;
+    if (!sid) {
+      sid = crypto.randomUUID();
+      res.cookie('si_sid', sid, { httpOnly: true, maxAge: 30 * 24 * 3600 * 1000, sameSite: 'lax' });
+    }
+    req.sessionId = sid;
+    next();
+  });
+
+  // --- Auth ---
+  function auth(req, res, next) {
+    const h = req.headers.authorization || '';
+    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    if (!token) return res.status(401).json({ error: 'Chua dang nhap' });
+    try {
+      const payload = jwt.verify(token, JWT_SECRET);
+      req.userId = payload.sub;
+      next();
+    } catch (e) {
+      return res.status(401).json({ error: 'Phien dang nhap het han' });
+    }
+  }
+
+  function signToken(user) {
+    return jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
+  }
+
+  app.get('/api/health', (req, res) => {
+    res.json({ ok: true, mode: store.mode, time: new Date().toISOString() });
+  });
+
+  app.post('/api/auth/register', async (req, res) => {
+    const { email, name, password } = req.body || {};
+    if (!email || !name || !password || String(password).length < 6) {
+      return res.status(400).json({ error: 'Nhap email, ten va mat khau (tu 6 ky tu)' });
+    }
+    try {
+      const hash = await bcrypt.hash(String(password), 10);
+      const user = await store.createUser({ email: String(email).toLowerCase(), name, passwordHash: hash });
+      res.status(201).json({ token: signToken(user), user: publicUser(user) });
+    } catch (e) {
+      if (e.code === 'EMAIL_EXISTS') return res.status(409).json({ error: 'Email da duoc dang ky' });
+      console.error(e);
+      res.status(500).json({ error: 'Loi may chu' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    const { email, password } = req.body || {};
+    if (!email || !password) return res.status(400).json({ error: 'Nhap email va mat khau' });
+    const user = await store.findUserByEmail(String(email).toLowerCase());
+    if (!user) return res.status(401).json({ error: 'Email hoac mat khau sai' });
+    const ok = await bcrypt.compare(String(password), user.passwordHash);
+    if (!ok) return res.status(401).json({ error: 'Email hoac mat khau sai' });
+    res.json({ token: signToken(user), user: publicUser(user) });
+  });
+
+  app.get('/api/auth/me', auth, async (req, res) => {
+    const user = await store.findUserById(req.userId);
+    if (!user) return res.status(401).json({ error: 'Khong tim thay tai khoan' });
+    res.json({ user: publicUser(user) });
+  });
+
+  // --- Hoat dong (admin, can dang nhap) ---
+  app.get('/api/activities', auth, async (req, res) => {
+    const list = await store.listActivities(req.userId);
+    res.json({ activities: list.map(publicActivity) });
+  });
+
+  app.post('/api/activities', auth, async (req, res) => {
+    const { title, description, type, showResults, startsAt, endsAt } = req.body || {};
+    if (!title || !String(title).trim()) return res.status(400).json({ error: 'Nhap tieu de hoat dong' });
+    if (!ACT_TYPES.includes(type)) return res.status(400).json({ error: 'Loai hoat dong khong hop le' });
+    try {
+      const a = await store.createActivity({
+        userId: req.userId, title: String(title).trim(), description,
+        type, showResults, startsAt, endsAt,
+      });
+      res.status(201).json({ activity: publicActivity(a) });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: 'Loi may chu' });
+    }
+  });
+
+  async function loadOwnedActivity(req, res, next) {
+    const a = await store.getActivity(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong' });
+    if (a.userId !== req.userId) return res.status(403).json({ error: 'Khong co quyen' });
+    req.activity = a;
+    next();
+  }
+
+  app.get('/api/activities/:id', auth, loadOwnedActivity, (req, res) => {
+    res.json({ activity: publicActivity(req.activity) });
+  });
+
+  app.put('/api/activities/:id', auth, loadOwnedActivity, async (req, res) => {
+    const patch = {};
+    const { title, description, type, status, showResults, startsAt, endsAt } = req.body || {};
+    if (title !== undefined) patch.title = String(title).trim();
+    if (description !== undefined) patch.description = description;
+    if (type !== undefined) {
+      if (!ACT_TYPES.includes(type)) return res.status(400).json({ error: 'Loai hoat dong khong hop le' });
+      patch.type = type;
+    }
+    if (status !== undefined) {
+      if (!ACT_STATUS.includes(status)) return res.status(400).json({ error: 'Trang thai khong hop le' });
+      patch.status = status;
+    }
+    if (showResults !== undefined) patch.show_results = !!showResults;
+    if (startsAt !== undefined) patch.starts_at = startsAt || null;
+    if (endsAt !== undefined) patch.ends_at = endsAt || null;
+    const updated = await store.updateActivity(req.activity.id, req.userId, patch);
+    res.json({ activity: publicActivity(updated) });
+  });
+
+  app.delete('/api/activities/:id', auth, loadOwnedActivity, async (req, res) => {
+    await store.deleteActivity(req.activity.id, req.userId);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/activities/:id/duplicate', auth, loadOwnedActivity, async (req, res) => {
+    const src = req.activity;
+    const copy = await store.createActivity({
+      userId: req.userId, title: src.title + ' (ban sao)', description: src.description,
+      type: src.type, showResults: src.showResults, startsAt: null, endsAt: null,
+    });
+    const qs = await store.listQuestions(src.id);
+    for (const q of qs) {
+      await store.addQuestion(copy.id, {
+        content: q.content, qtype: q.qtype, options: q.options,
+        correct: q.correct, points: q.points,
+      });
+    }
+    res.status(201).json({ activity: publicActivity(copy) });
+  });
+
+  // --- Cau hoi ---
+  app.get('/api/activities/:id/questions', auth, loadOwnedActivity, async (req, res) => {
+    const qs = await store.listQuestions(req.activity.id);
+    res.json({ questions: qs.map((q) => publicQuestion(q, true)) });
+  });
+
+  app.post('/api/activities/:id/questions', auth, loadOwnedActivity, async (req, res) => {
+    const { content, qtype, options, correct, points } = req.body || {};
+    if (!content || !String(content).trim()) return res.status(400).json({ error: 'Nhap noi dung cau hoi' });
+    if (!Q_TYPES.includes(qtype)) return res.status(400).json({ error: 'Loai cau hoi khong hop le' });
+    if ((qtype === 'single' || qtype === 'multiple') && (!Array.isArray(options) || options.length < 2)) {
+      return res.status(400).json({ error: 'Cau trac nghiem can it nhat 2 lua chon' });
+    }
+    const q = await store.addQuestion(req.activity.id, {
+      content: String(content).trim(), qtype,
+      options: options || [], correct: correct ?? null, points: Number(points) || 0,
+    });
+    res.status(201).json({ question: publicQuestion(q, true) });
+  });
+
+  app.delete('/api/activities/:id/questions/:qid', auth, loadOwnedActivity, async (req, res) => {
+    const ok = await store.deleteQuestion(req.activity.id, req.params.qid);
+    if (!ok) return res.status(404).json({ error: 'Khong tim thay cau hoi' });
+    res.json({ ok: true });
+  });
+
+  // --- Ma QR ---
+  app.get('/api/activities/:id/qr', auth, loadOwnedActivity, async (req, res) => {
+    const joinUrl = `${req.protocol}://${req.get('host')}/join/${req.activity.code}`;
+    try {
+      const png = await QRCode.toBuffer(joinUrl, { width: 300, margin: 1 });
+      res.type('png').send(png);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: 'Khong tao duoc ma QR' });
+    }
+  });
+
+  // --- Tham gia (khong can tai khoan) ---
+  app.get('/api/join/:code', async (req, res) => {
+    const a = await store.getActivityByCode(req.params.code);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong voi ma nay' });
+    const qs = await store.listQuestions(a.id);
+    const already = await store.hasSubmitted(a.id, req.sessionId);
+    res.json({
+      activity: publicActivity(a),
+      questions: qs.map((q) => publicQuestion(q, false)),
+      alreadySubmitted: already,
+    });
+  });
+
+  app.post('/api/join/:code', async (req, res) => {
+    const a = await store.getActivityByCode(req.params.code);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong voi ma nay' });
+    const { name } = req.body || {};
+    if (!name || !String(name).trim()) return res.status(400).json({ error: 'Nhap ten cua ban' });
+    res.json({ ok: true, activity: publicActivity(a), name: String(name).trim() });
+  });
+
+  app.post('/api/activities/:id/responses', async (req, res) => {
+    const a = await store.getActivity(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong' });
+    if (a.status !== 'open') return res.status(403).json({ error: 'Hoat dong chua mo hoac da dong' });
+    const { name, answers } = req.body || {};
+    if (!name || !String(name).trim()) return res.status(400).json({ error: 'Nhap ten cua ban' });
+    if (!Array.isArray(answers) || answers.length === 0) {
+      return res.status(400).json({ error: 'Chua co cau tra loi nao' });
+    }
+    if (await store.hasSubmitted(a.id, req.sessionId)) {
+      return res.status(409).json({ error: 'Trinh duyet nay da nop bai cho hoat dong nay roi' });
+    }
+    const qs = await store.listQuestions(a.id);
+    const byId = new Map(qs.map((q) => [q.id, q]));
+    const rows = [];
+    let score = 0;
+    let total = 0;
+    for (const ans of answers) {
+      const q = byId.get(ans.questionId);
+      if (!q) continue;
+      const s = scoreQuestion(q, ans.answer);
+      score += s;
+      total += q.points || 0;
+      rows.push({ questionId: q.id, answer: ans.answer, score: s });
+    }
+    await store.submitResponses(a.id, req.sessionId, String(name).trim(), rows);
+    res.status(201).json({ ok: true, score, total });
+  });
+
+  // Ket qua cong khai (chi khi admin bat showResults)
+  app.get('/api/join/:code/results', async (req, res) => {
+    const a = await store.getActivityByCode(req.params.code);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong voi ma nay' });
+    if (!a.showResults) return res.status(403).json({ error: 'Ket qua chua duoc cong khai' });
+    res.json({ results: await buildResults(a.id) });
+  });
+
+  // --- Ket qua cho admin ---
+  async function buildResults(activityId) {
+    const qs = await store.listQuestions(activityId);
+    const rs = await store.listResponses(activityId);
+    const sessions = new Set(rs.map((r) => r.sessionId));
+    const questions = qs.map((q) => {
+      const mine = rs.filter((r) => r.questionId === q.id);
+      let counts = null;
+      let correctCount = 0;
+      let avgScore = null;
+      if (q.qtype === 'single' || q.qtype === 'multiple') {
+        counts = (q.options || []).map((opt, i) => ({
+          option: opt,
+          count: mine.filter((r) => {
+            if (q.qtype === 'single') return r.answer === i;
+            return Array.isArray(r.answer) && r.answer.includes(i);
+          }).length,
+        }));
+        correctCount = mine.filter((r) => r.score > 0).length;
+      }
+      if (q.qtype === 'scale') {
+        const nums = mine.map((r) => Number(r.answer)).filter((n) => !Number.isNaN(n));
+        avgScore = nums.length ? nums.reduce((s, n) => s + n, 0) / nums.length : null;
+      }
+      return {
+        question: publicQuestion(q, true),
+        answered: mine.length,
+        counts, correctCount, avgScore,
+        textAnswers: q.qtype === 'text' ? mine.map((r) => String(r.answer ?? '')) : undefined,
+      };
+    });
+    const totalScore = rs.reduce((s, r) => s + (r.score || 0), 0);
+    const maxScore = qs.reduce((s, q) => s + (q.points || 0), 0);
+    return {
+      participants: sessions.size,
+      totalResponses: rs.length,
+      maxScore,
+      avgScore: sessions.size && maxScore ? totalScore / sessions.size : null,
+      questions,
+    };
+  }
+
+  app.get('/api/activities/:id/results', auth, loadOwnedActivity, async (req, res) => {
+    res.json({ results: await buildResults(req.activity.id) });
+  });
+
+  // --- Diem danh ---
+  app.post('/api/activities/:id/attendance', async (req, res) => {
+    const a = await store.getActivity(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong' });
+    if (a.status !== 'open') return res.status(403).json({ error: 'Hoat dong chua mo hoac da dong' });
+    const { name } = req.body || {};
+    if (!name || !String(name).trim()) return res.status(400).json({ error: 'Nhap ten cua ban' });
+    const rec = await store.addAttendance(a.id, String(name).trim());
+    res.status(201).json({ attendance: rec });
+  });
+
+  app.get('/api/activities/:id/attendance', auth, loadOwnedActivity, async (req, res) => {
+    const list = await store.listAttendance(req.activity.id);
+    res.json({ attendance: list });
+  });
+
+  // --- Trang tinh ---
+  app.use(express.static(path.join(__dirname, 'public')));
+  app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
+  app.get('/join/:code', (req, res) => res.sendFile(path.join(__dirname, 'public', 'join.html')));
+  app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+  app.listen(PORT, () => {
+    console.log(`[INFO] SMART INTERACTION chay tai port ${PORT} (che do: ${store.mode})`);
+  });
+}
+
+main().catch((e) => {
+  console.error('[FATAL] Khong khoi dong duoc server:', e);
+  process.exit(1);
+});
