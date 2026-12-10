@@ -7,36 +7,111 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="container">
-  <div class="card center">
-    <h1>SMART INTERACTION</h1>
-    <p class="muted">Kết nối nhanh – Tương tác thông minh – Dữ liệu tức thời</p>
-    <p>Tương tác số cho lớp học, hội nghị và sự kiện: trắc nghiệm, khảo sát, bình chọn, hỏi đáp, điểm danh bằng mã QR.</p>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/">SMART INTERACTION</a>
+    <nav class="topbar-links">
+      <a href="#tinh-nang">Tính năng</a>
+      <a href="#cach-dung">Cách dùng</a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="secondary" onclick="location.href='/admin'">Đăng nhập</button>
+      <button onclick="location.href='/admin#register'">Đăng ký</button>
+    </div>
   </div>
+</header>
 
-  <div class="card">
+<div class="container">
+  <section class="hero card center">
+    <p class="hero-badge">Nền tảng tương tác số cho lớp học &amp; sự kiện</p>
+    <h1>SMART INTERACTION</h1>
+    <p class="hero-sub">Kết nối nhanh – Tương tác thông minh – Dữ liệu tức thời</p>
+    <p class="hero-desc">Tạo trắc nghiệm, khảo sát, bình chọn, hỏi đáp và điểm danh bằng mã QR — người tham gia chỉ cần quét mã hoặc nhập mã là vào ngay, không cần cài ứng dụng.</p>
+    <div class="row hero-cta">
+      <button onclick="document.getElementById('tham-gia').scrollIntoView({behavior:'smooth'})">Tham gia ngay</button>
+      <button class="secondary" onclick="location.href='/admin'">Vào trang quản trị</button>
+    </div>
+  </section>
+
+  <section class="card join-card" id="tham-gia">
     <h2>Tham gia hoạt động</h2>
-    <p class="muted">Nhập mã tham gia mà người tổ chức cung cấp (ví dụ: ABC123) hoặc quét mã QR.</p>
-    <div class="row">
-      <input id="code" placeholder="Nhập mã tham gia" maxlength="6" style="text-transform:uppercase">
+    <p class="muted">Nhập mã tham gia mà người tổ chức cung cấp (ví dụ: ABC123) hoặc quét mã QR được chiếu trên màn hình.</p>
+    <div class="row join-row">
+      <input id="code" placeholder="Nhập mã tham gia" maxlength="6" style="text-transform:uppercase" autocomplete="off">
       <button onclick="goJoin()">Tham gia</button>
     </div>
     <p class="err" id="err"></p>
-  </div>
+    <p class="muted small-text">Không cần tài khoản — chỉ cần nhập tên rồi trả lời ngay trên điện thoại.</p>
+  </section>
 
-  <div class="card">
+  <section id="tinh-nang">
+    <h2 class="section-title">5 loại hoạt động trên một nền tảng</h2>
+    <div class="features">
+      <div class="feature card">
+        <div class="feature-icon">📝</div>
+        <h3>Trắc nghiệm</h3>
+        <p class="muted">Câu hỏi một hoặc nhiều đáp án, chấm điểm tự động, xem điểm ngay sau khi nộp bài.</p>
+      </div>
+      <div class="feature card">
+        <div class="feature-icon">📋</div>
+        <h3>Khảo sát</h3>
+        <p class="muted">Thang điểm 1–5 và tự luận ngắn để thu thập ý kiến, mức độ hài lòng nhanh chóng.</p>
+      </div>
+      <div class="feature card">
+        <div class="feature-icon">📊</div>
+        <h3>Bình chọn</h3>
+        <p class="muted">Biểu quyết một phương án, xem tỉ lệ bình chọn cập nhật trực tiếp sau khi vote.</p>
+      </div>
+      <div class="feature card">
+        <div class="feature-icon">💬</div>
+        <h3>Hỏi đáp</h3>
+        <p class="muted">Người tham gia gửi câu hỏi, vote câu hỏi hay để đẩy lên đầu, admin trả lời trực tiếp.</p>
+      </div>
+      <div class="feature card">
+        <div class="feature-icon">✅</div>
+        <h3>Điểm danh</h3>
+        <p class="muted">Quét mã QR điểm danh tại lớp hoặc sự kiện, xác nhận ngay tên và giờ có mặt.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="cach-dung">
+    <h2 class="section-title">Cách dùng trong 3 bước</h2>
+    <ol class="steps">
+      <li>
+        <span class="step-num">1</span>
+        <h3>Tạo hoạt động</h3>
+        <p class="muted">Người tổ chức đăng ký tài khoản, tạo hoạt động và thêm câu hỏi — hệ thống sinh mã tham gia và mã QR.</p>
+      </li>
+      <li>
+        <span class="step-num">2</span>
+        <h3>Chiếu mã QR</h3>
+        <p class="muted">Chiếu mã QR lên màn hình lớp. Người tham gia quét mã hoặc nhập mã, nhập tên rồi trả lời ngay.</p>
+      </li>
+      <li>
+        <span class="step-num">3</span>
+        <h3>Xem kết quả trực tiếp</h3>
+        <p class="muted">Biểu đồ tỉ lệ đáp án, điểm trung bình cập nhật theo thời gian thực; xuất Excel khi kết thúc.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="card center">
     <h2>Bạn là người tổ chức?</h2>
     <p class="muted">Đăng nhập để tạo hoạt động, quản lý câu hỏi và xem kết quả theo thời gian thực.</p>
-    <button onclick="location.href='/admin'">Vào trang quản trị</button>
-  </div>
-
-  <div class="card">
-    <h2>Hoạt động hỗ trợ</h2>
-    <p>✔ Trắc nghiệm có chấm điểm &nbsp; ✔ Khảo sát &nbsp; ✔ Bình chọn<br>
-    ✔ Hỏi đáp &nbsp; ✔ Điểm danh bằng QR &nbsp; ✔ Thống kê tức thời</p>
-    <p class="muted">Người tham gia không cần cài ứng dụng, chỉ cần điện thoại có mạng.</p>
-  </div>
+    <div class="row">
+      <button onclick="location.href='/admin'">Đăng nhập</button>
+      <button class="secondary" onclick="location.href='/admin#register'">Đăng ký tài khoản</button>
+    </div>
+  </section>
 </div>
+
+<footer class="footer">
+  <p><b>SMART INTERACTION</b> — Nhóm K16C, Cao đẳng Công nghệ Thông tin &amp; Truyền thông đa phương tiện</p>
+  <p>Trường Cao đẳng Kỹ thuật – Công nghệ Vĩnh Phúc (VCET)</p>
+  <p class="muted">Cao Duy Anh • Nguyễn Quyết Sơn • Nguyễn Thị Thu Hiên • Đỗ Duy Phước • Tạ Tiến Đạt</p>
+  <p class="muted">© 2026 SMART INTERACTION</p>
+</footer>
 <script>
 function goJoin() {
   const code = document.getElementById('code').value.trim().toUpperCase();

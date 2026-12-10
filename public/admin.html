@@ -403,6 +403,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 
 // Tu dong dang nhap lai neu da co token
 (async () => {
+  if (location.hash === '#register') showTab('register');
   if (!token) return;
   const r = await api('/api/auth/me');
   const d = await r.json();
