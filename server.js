@@ -92,21 +92,35 @@ async function main() {
   });
 
   // --- Auth ---
-  function auth(req, res, next) {
+  // Token JWT mang pv = pwdVersion luc ky. Doi mat khau tang pwdVersion
+  // nen token cu (pv cu) bi tu choi ngay — ke ca token chua het han 7 ngay.
+  // Token ky truoc khi co pwdVersion (khong co pv) duoc coi nhu pv = 0
+  // de khong vo hieu dot ngot phien dang nhap hien co.
+  async function auth(req, res, next) {
     const h = req.headers.authorization || '';
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
     if (!token) return res.status(401).json({ error: 'Chua dang nhap' });
     try {
       const payload = jwt.verify(token, JWT_SECRET);
+      const user = await store.findUserById(payload.sub);
+      if (!user) return res.status(401).json({ error: 'Khong tim thay tai khoan' });
+      if ((payload.pv ?? 0) !== (user.pwdVersion || 0)) {
+        return res.status(401).json({ error: 'Phien dang nhap het han' });
+      }
       req.userId = payload.sub;
+      req.user = user;
       next();
     } catch (e) {
+      // Token sai/het han, hoac loi doc user (fail-closed: tu choi phien).
       return res.status(401).json({ error: 'Phien dang nhap het han' });
     }
   }
 
   function signToken(user) {
-    return jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
+    return jwt.sign(
+      { sub: user.id, email: user.email, pv: user.pwdVersion || 0 },
+      JWT_SECRET, { expiresIn: '7d' }
+    );
   }
 
   app.get('/api/health', (req, res) => {
@@ -145,6 +159,32 @@ async function main() {
     const user = await store.findUserById(req.userId);
     if (!user) return res.status(401).json({ error: 'Khong tim thay tai khoan' });
     res.json({ user: publicUser(user) });
+  });
+
+  // Doi mat khau (admin da dang nhap). Quy tac giong dang ky: mat khau moi
+  // tu 6 ky tu, phai khac mat khau hien tai. Doi xong: token cu bi vo hieu
+  // (pwdVersion tang), tra ve token moi cho phien hien tai.
+  app.post('/api/auth/change-password', auth, async (req, res) => {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!currentPassword || !newPassword || String(newPassword).length < 6) {
+      return res.status(400).json({ error: 'Mat khau moi phai tu 6 ky tu' });
+    }
+    if (String(newPassword) === String(currentPassword)) {
+      return res.status(400).json({ error: 'Mat khau moi phai khac mat khau hien tai' });
+    }
+    try {
+      const user = req.user || (await store.findUserById(req.userId));
+      if (!user) return res.status(401).json({ error: 'Khong tim thay tai khoan' });
+      const ok = await bcrypt.compare(String(currentPassword), user.passwordHash);
+      if (!ok) return res.status(401).json({ error: 'Mat khau hien tai khong dung' });
+      const hash = await bcrypt.hash(String(newPassword), 10);
+      const updated = await store.updateUserPassword(user.id, hash);
+      if (!updated) return res.status(500).json({ error: 'Loi may chu' });
+      res.json({ ok: true, token: signToken(updated), user: publicUser(updated) });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: 'Loi may chu' });
+    }
   });
 
   // --- Hoat dong (admin, can dang nhap) ---

@@ -45,6 +45,16 @@
     </div>
 
     <div class="card">
+      <h2>Đổi mật khẩu</h2>
+      <input id="cpCurrent" type="password" placeholder="Mật khẩu hiện tại" autocomplete="current-password">
+      <input id="cpNew" type="password" placeholder="Mật khẩu mới (từ 6 ký tự)" autocomplete="new-password">
+      <input id="cpConfirm" type="password" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password">
+      <button onclick="changePassword()">Đổi mật khẩu</button>
+      <p class="err" id="cpErr"></p>
+      <p class="ok" id="cpOk"></p>
+    </div>
+
+    <div class="card">
       <h2>Tạo hoạt động mới</h2>
       <input id="newTitle" placeholder="Tiêu đề hoạt động (vd: Kiểm tra 15 phút chương 3)">
       <textarea id="newDesc" placeholder="Mô tả (không bắt buộc)"></textarea>
@@ -166,6 +176,28 @@ function logout() {
   token = ''; localStorage.removeItem('si_token');
   document.getElementById('dash').classList.add('hidden');
   document.getElementById('authCard').classList.remove('hidden');
+}
+
+// Doi mat khau: doi xong token cu het hieu luc, server tra token moi
+// nen phien hien tai van giu nguyen, cac phien khac bi dang xuat.
+async function changePassword() {
+  const currentPassword = document.getElementById('cpCurrent').value;
+  const newPassword = document.getElementById('cpNew').value;
+  const confirmPassword = document.getElementById('cpConfirm').value;
+  const errEl = document.getElementById('cpErr');
+  const okEl = document.getElementById('cpOk');
+  errEl.textContent = ''; okEl.textContent = '';
+  if (newPassword.length < 6) { errEl.textContent = 'Mật khẩu mới phải từ 6 ký tự'; return; }
+  if (newPassword !== confirmPassword) { errEl.textContent = 'Mật khẩu mới nhập lại không khớp'; return; }
+  if (newPassword === currentPassword) { errEl.textContent = 'Mật khẩu mới phải khác mật khẩu hiện tại'; return; }
+  const r = await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+  const d = await r.json();
+  if (!r.ok) { errEl.textContent = d.error || 'Lỗi'; return; }
+  if (d.token) { token = d.token; localStorage.setItem('si_token', token); }
+  document.getElementById('cpCurrent').value = '';
+  document.getElementById('cpNew').value = '';
+  document.getElementById('cpConfirm').value = '';
+  okEl.textContent = 'Đổi mật khẩu thành công. Các phiên đăng nhập khác đã bị đăng xuất.';
 }
 
 function enterDash(user) {

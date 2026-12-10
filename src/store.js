@@ -50,7 +50,7 @@ function createMemoryStore() {
         e.code = 'EMAIL_EXISTS';
         throw e;
       }
-      const user = { id: genId(), email, name, passwordHash, createdAt: nowIso() };
+      const user = { id: genId(), email, name, passwordHash, pwdVersion: 0, createdAt: nowIso() };
       users.set(user.id, user);
       usersByEmail.set(email, user.id);
       return user;
@@ -61,6 +61,14 @@ function createMemoryStore() {
     },
     async findUserById(id) {
       return users.get(id) || null;
+    },
+    // Doi mat khau: cap nhat hash moi + tang pwdVersion de vo hieu token JWT cu.
+    async updateUserPassword(id, passwordHash) {
+      const user = users.get(id);
+      if (!user) return null;
+      user.passwordHash = passwordHash;
+      user.pwdVersion = (user.pwdVersion || 0) + 1;
+      return user;
     },
     async createActivity({ userId, title, description, type, showResults, startsAt, endsAt }) {
       let code = genCode();
@@ -239,7 +247,7 @@ function createMongoStore(uri) {
       await col('qa_questions').createIndex({ activityId: 1, votes: -1 });
     },
     async createUser({ email, name, passwordHash }) {
-      const user = { _id: genId(), email, name, passwordHash, createdAt: nowIso() };
+      const user = { _id: genId(), email, name, passwordHash, pwdVersion: 0, createdAt: nowIso() };
       try {
         await col('users').insertOne(user);
       } catch (e) {
@@ -257,6 +265,16 @@ function createMongoStore(uri) {
     },
     async findUserById(id) {
       return stripId(await col('users').findOne({ _id: id }));
+    },
+    // Doi mat khau: cap nhat hash moi + tang pwdVersion de vo hieu token JWT cu.
+    // $inc tao pwdVersion = 1 neu user cu (tao truoc khi co truong nay) chua co.
+    async updateUserPassword(id, passwordHash) {
+      const r = await col('users').updateOne(
+        { _id: id },
+        { $set: { passwordHash }, $inc: { pwdVersion: 1 } }
+      );
+      if (r.matchedCount === 0) return null;
+      return this.findUserById(id);
     },
     async createActivity({ userId, title, description, type, showResults, startsAt, endsAt }) {
       for (let attempt = 0; attempt < 5; attempt++) {
