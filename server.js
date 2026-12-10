@@ -3,12 +3,14 @@
 // hoac bo nho tam (khi chua cau hinh) — xem src/store.js.
 
 const path = require('path');
+const http = require('http');
 const crypto = require('crypto');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const QRCode = require('qrcode');
+const { Server } = require('socket.io');
 const { createStore } = require('./src/store');
 const { buildExportWorkbook } = require('./src/export');
 
@@ -79,6 +81,49 @@ async function main() {
   const app = express();
   app.use(express.json());
   app.use(cookieParser());
+
+  // --- Socket.IO (thoi gian thuc, thay polling 5s) ---
+  // Cung 1 server HTTP voi Express; socket.io tu phuc vu client lib o
+  // /socket.io/socket.io.js nen trang web khong can CDN.
+  // Phong (room) theo ma hoat dong: 'act:<CODE>' (ma 6 ky tu).
+  // Socket CHI day tin hieu cap nhat (khong kem dap an dung hay du lieu
+  // rieng); du lieu day du client van lay qua REST API nhu cu (admin
+  // qua JWT, nguoi tham gia qua API cong khai). Nguoi tham gia phong
+  // khong can xac thuc vi ma hoat dong von la cong khai (in tren QR).
+  const httpServer = http.createServer(app);
+  const io = new Server(httpServer);
+  const ROOM_PREFIX = 'act:';
+  const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/i; // khop dinh dang ma cua store.genCode()
+
+  function emitToActivity(code, event, payload) {
+    if (!code || !CODE_RE.test(String(code))) return;
+    io.to(ROOM_PREFIX + String(code).toUpperCase()).emit(event, payload);
+  }
+
+  io.on('connection', (socket) => {
+    let room = null;
+    socket.on('join-activity', async (rawCode) => {
+      const code = String(rawCode || '').toUpperCase();
+      if (!CODE_RE.test(code)) {
+        socket.emit('activity:error', { error: 'Ma hoat dong khong hop le' });
+        return;
+      }
+      // Chi cho vao phong cua hoat dong co that (chong phong rac).
+      const activity = await store.getActivityByCode(code).catch(() => null);
+      if (!activity) {
+        socket.emit('activity:error', { error: 'Khong tim thay hoat dong voi ma nay' });
+        return;
+      }
+      if (room) socket.leave(room);
+      room = ROOM_PREFIX + code;
+      socket.join(room);
+      socket.emit('activity:joined', { activityId: activity.id, code });
+    });
+    socket.on('leave-activity', () => {
+      if (room) socket.leave(room);
+      room = null;
+    });
+  });
 
   // Cookie phien danh cho nguoi tham gia (chan gui trung 1 trinh duyet)
   app.use((req, res, next) => {
@@ -237,7 +282,19 @@ async function main() {
     if (showResults !== undefined) patch.show_results = !!showResults;
     if (startsAt !== undefined) patch.starts_at = startsAt || null;
     if (endsAt !== undefined) patch.ends_at = endsAt || null;
+    // Chup gia tri cu TRUOC khi update: store bo nho sua truc tiep tren
+    // cung object (Object.assign) nen so sanh sau update se luon bang nhau.
+    const prevStatus = req.activity.status;
+    const prevShowResults = req.activity.showResults;
     const updated = await store.updateActivity(req.activity.id, req.userId, patch);
+    // Bao cho ca phong khi trang thai hoac quyen xem ket qua doi.
+    if ((patch.status !== undefined && patch.status !== prevStatus)
+      || (patch.show_results !== undefined && patch.show_results !== prevShowResults)) {
+      emitToActivity(updated.code, 'activity:status', {
+        activityId: updated.id, code: updated.code,
+        status: updated.status, showResults: updated.showResults, at: new Date().toISOString(),
+      });
+    }
     res.json({ activity: publicActivity(updated) });
   });
 
@@ -347,6 +404,9 @@ async function main() {
       rows.push({ questionId: q.id, answer: ans.answer, score: s });
     }
     await store.submitResponses(a.id, req.sessionId, String(name).trim(), rows);
+    // Chi gui tin hieu "co bai nop moi" — client tu tai lai ket qua qua
+    // API (khong day dap an/diem qua socket).
+    emitToActivity(a.code, 'stats:update', { activityId: a.id, code: a.code, at: new Date().toISOString() });
     res.status(201).json({ ok: true, score, total });
   });
 
@@ -430,6 +490,9 @@ async function main() {
     const { name } = req.body || {};
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'Nhap ten cua ban' });
     const rec = await store.addAttendance(a.id, String(name).trim());
+    // Chi gui tin hieu (khong kem ten nguoi diem danh — danh sach day du
+    // admin tu tai qua API JWT).
+    emitToActivity(a.code, 'attendance:new', { activityId: a.id, code: a.code, at: new Date().toISOString() });
     res.status(201).json({ attendance: rec });
   });
 
@@ -462,6 +525,12 @@ async function main() {
       name: String(name).trim().slice(0, 100),
       text: String(text).trim(),
     });
+    // Cau hoi Q&A la du lieu cong khai (ai vao trang cung xem duoc) nen
+    // gui kem noi dung cong khai; khong kem danh sach voters.
+    emitToActivity(a.code, 'qa:new', {
+      activityId: a.id, code: a.code,
+      question: publicQaQuestion(q, null), at: new Date().toISOString(),
+    });
     res.status(201).json({ question: publicQaQuestion(q, req.sessionId) });
   });
 
@@ -476,6 +545,11 @@ async function main() {
     if (r.already) {
       return res.status(409).json({ error: 'Ban da vote cau hoi nay roi', question: publicQaQuestion(r.question, req.sessionId) });
     }
+    // Chi gui so vote moi (khong kem ai da vote).
+    emitToActivity(a.code, 'qa:vote', {
+      activityId: a.id, code: a.code,
+      questionId: r.question.id, votes: r.question.votes || 0, at: new Date().toISOString(),
+    });
     res.json({ question: publicQaQuestion(r.question, req.sessionId) });
   });
 
@@ -500,6 +574,10 @@ async function main() {
     if (hidden !== undefined) patch.hidden = !!hidden;
     const q = await store.updateQaQuestion(req.activity.id, req.params.qid, patch);
     if (!q) return res.status(404).json({ error: 'Khong tim thay cau hoi' });
+    emitToActivity(req.activity.code, 'qa:update', {
+      activityId: req.activity.id, code: req.activity.code,
+      questionId: q.id, at: new Date().toISOString(),
+    });
     res.json({ question: publicQaQuestion(q, null) });
   });
 
@@ -508,6 +586,10 @@ async function main() {
     if (req.activity.type !== 'qa') return res.status(400).json({ error: 'Hoat dong nay khong phai loai hoi dap' });
     const ok = await store.deleteQaQuestion(req.activity.id, req.params.qid);
     if (!ok) return res.status(404).json({ error: 'Khong tim thay cau hoi' });
+    emitToActivity(req.activity.code, 'qa:delete', {
+      activityId: req.activity.id, code: req.activity.code,
+      questionId: req.params.qid, at: new Date().toISOString(),
+    });
     res.json({ ok: true });
   });
 
@@ -517,7 +599,7 @@ async function main() {
   app.get('/join/:code', (req, res) => res.sendFile(path.join(__dirname, 'public', 'join.html')));
   app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-  app.listen(PORT, () => {
+  httpServer.listen(PORT, () => {
     console.log(`[INFO] SMART INTERACTION chay tai port ${PORT} (che do: ${store.mode})`);
   });
 }

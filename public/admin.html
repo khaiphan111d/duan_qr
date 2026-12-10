@@ -6,6 +6,8 @@
 <title>Quản trị — SMART INTERACTION</title>
 <link rel="stylesheet" href="/style.css">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/realtime.js"></script>
 </head>
 <body>
 <div class="container">
@@ -81,6 +83,7 @@
       <p>Mã tham gia: <span class="big-code" id="detailCode"></span></p>
       <p class="center"><img class="qr" id="detailQr" alt="Mã QR tham gia"></p>
       <p class="muted center" id="detailLink"></p>
+      <p class="muted center" id="rtStatus"></p>
       <div class="row">
         <button class="small" id="btnOpen" onclick="setStatus('open')">Mở hoạt động</button>
         <button class="small secondary" id="btnClose" onclick="setStatus('closed')">Đóng hoạt động</button>
@@ -134,6 +137,34 @@
 let token = localStorage.getItem('si_token') || '';
 let currentId = null;
 let charts = [];
+
+// --- Thoi gian thuc (Socket.IO) ---
+// Socket day tin hieu -> goi lai ham tai REST cu (refreshResults /
+// loadAttendance / loadQaAdmin). Neu socket mat >5s, realtime.js tu bat
+// lai polling 5s; noi lai thi dung polling. loadQaAdmin von da khong ve
+// lai khi admin dang go cau tra loi nen o nhap duoc bao toan.
+const rt = SIRealtime({
+  handlers: {
+    'stats:update': () => { if (currentId) refreshResults(); },
+    'attendance:new': () => { if (currentId) loadAttendance(); },
+    'qa:new': () => { if (currentId) loadQaAdmin(); },
+    'qa:vote': () => { if (currentId) loadQaAdmin(); },
+    'qa:update': () => { if (currentId) loadQaAdmin(); },
+    'qa:delete': () => { if (currentId) loadQaAdmin(); },
+    'activity:status': (p) => { if (currentId && p && p.activityId === currentId) { loadActivities(); openDetail(currentId); } },
+  },
+  onLiveChange: (live) => {
+    const el = document.getElementById('rtStatus');
+    if (el) el.textContent = live ? '● Trực tiếp (Socket.IO)' : '○ Mất kết nối trực tiếp — đang cập nhật mỗi 5 giây';
+  },
+});
+rt.setPoll(() => {
+  if (currentId && !document.getElementById('detailCard').classList.contains('hidden')) {
+    refreshResults();
+    loadAttendance();
+    if (!document.getElementById('qaSection').classList.contains('hidden')) loadQaAdmin();
+  }
+});
 
 const TYPE_LABEL = { quiz: 'Trắc nghiệm', survey: 'Khảo sát', poll: 'Bình chọn', qa: 'Hỏi đáp', attendance: 'Điểm danh' };
 
@@ -244,6 +275,7 @@ async function openDetail(id) {
   const d = await r.json();
   if (!r.ok) return;
   const a = d.activity;
+  rt.join(a.code); // vao phong Socket.IO cua hoat dong nay
   document.getElementById('detailCard').classList.remove('hidden');
   document.getElementById('detailTitle').textContent = a.title;
   document.getElementById('detailType').textContent = TYPE_LABEL[a.type] || a.type;
@@ -278,6 +310,7 @@ async function duplicateActivity() {
 async function deleteActivity() {
   if (!confirm('Xóa hoạt động này và toàn bộ câu hỏi, kết quả?')) return;
   await api('/api/activities/' + currentId, { method: 'DELETE' });
+  rt.leave();
   document.getElementById('detailCard').classList.add('hidden');
   currentId = null;
   loadActivities();
@@ -443,8 +476,8 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
   else { token = ''; localStorage.removeItem('si_token'); }
 })();
 
-// Tu dong cap nhat ket qua moi 5 giay khi dang mo chi tiet
-setInterval(() => { if (currentId && !document.getElementById('detailCard').classList.contains('hidden')) { refreshResults(); loadAttendance(); if (!document.getElementById('qaSection').classList.contains('hidden')) loadQaAdmin(); } }, 5000);
+// Cap nhat truc tiep qua Socket.IO (rt) + polling du phong trong realtime.js;
+// khong con setInterval 5s co dinh o day nua.
 </script>
 </body>
 </html>

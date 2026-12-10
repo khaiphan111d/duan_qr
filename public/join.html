@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tham gia — SMART INTERACTION</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/socket.io/socket.io.js"></script>
+<script src="/realtime.js"></script>
 </head>
 <body>
 <div class="container">
@@ -14,6 +16,7 @@
     <h1 id="actTitle"></h1>
     <p><span class="badge" id="actType"></span> <span class="badge" id="actStatus"></span></p>
     <p class="muted" id="actDesc"></p>
+    <p class="muted" id="rtStatus"></p>
     <div id="nameBox">
       <input id="name" placeholder="Nhập tên của bạn">
       <button onclick="enterActivity()">Vào hoạt động</button>
@@ -28,6 +31,44 @@
 const code = location.pathname.split('/').pop().toUpperCase();
 let activity = null, questions = [], myName = '';
 
+// --- Thoi gian thuc (Socket.IO) ---
+// Socket day tin hieu -> goi lai ham tai REST cu (loadQA /
+// loadPublicResults). Mat socket >5s thi realtime.js tu bat lai polling
+// 5s; noi lai thi dung polling. loadQA chi ve lai #qaList nen khong
+// xoa o nhap cau hoi cua nguoi dung; ket qua cong khai ve vao div
+// #pubResults rieng (ghi de, khong noi chuoi) nen goi lai khong trung lap.
+const rt = SIRealtime({
+  handlers: {
+    'stats:update': () => { if (activity && activity.showResults && document.getElementById('pubResults')) loadPublicResults(); },
+    'qa:new': () => loadQA(),
+    'qa:vote': () => loadQA(),
+    'qa:update': () => loadQA(),
+    'qa:delete': () => loadQA(),
+    'activity:status': (p) => { if (activity && p && p.activityId === activity.id) onActivityStatus(p); },
+  },
+  onLiveChange: (live) => {
+    const el = document.getElementById('rtStatus');
+    if (el) el.textContent = live ? '● Trực tiếp (Socket.IO)' : '○ Mất kết nối trực tiếp — đang cập nhật mỗi 5 giây';
+  },
+});
+rt.setPoll(() => {
+  if (activity && activity.type === 'qa' && !document.getElementById('contentBox').classList.contains('hidden')) loadQA();
+  if (activity && activity.showResults && document.getElementById('pubResults')) loadPublicResults();
+});
+
+// Cap nhat huy hieu trang thai khi admin dong/mo hoat dong (qua socket).
+// Khong tai lai toan trang de khong xoa o nhap cua nguoi dung.
+function onActivityStatus(p) {
+  activity.status = p.status;
+  if (p.showResults !== undefined) activity.showResults = p.showResults;
+  const st = document.getElementById('actStatus');
+  st.textContent = activity.status === 'open' ? 'Đang mở' : activity.status === 'closed' ? 'Đã đóng' : 'Bản nháp';
+  st.className = 'badge ' + activity.status;
+  if (p.status === 'closed' && !document.getElementById('nameBox').classList.contains('hidden')) {
+    document.getElementById('nameBox').innerHTML = '<p class="muted">Hoạt động này vừa được đóng.</p>';
+  }
+}
+
 const TYPE_LABEL = { quiz: 'Trắc nghiệm', survey: 'Khảo sát', poll: 'Bình chọn', qa: 'Hỏi đáp', attendance: 'Điểm danh' };
 
 async function load() {
@@ -40,6 +81,7 @@ async function load() {
     return;
   }
   activity = d.activity; questions = d.questions;
+  rt.join(activity.code); // vao phong Socket.IO (nhan ca khi chua mo)
   document.getElementById('joinBox').classList.remove('hidden');
   document.getElementById('actTitle').textContent = activity.title;
   document.getElementById('actType').textContent = TYPE_LABEL[activity.type] || activity.type;
@@ -205,10 +247,12 @@ async function submitAnswers() {
 }
 
 async function loadPublicResults() {
+  const el = document.getElementById('pubResults');
+  if (!el) return;
   const r = await fetch('/api/join/' + code + '/results');
   if (!r.ok) return;
   const d = await r.json();
-  const box = document.getElementById('doneBox');
+  // Ghi de (khong noi chuoi) de goi lai theo socket khong bi trung lap.
   let html = '<h3>Kết quả tổng hợp</h3><p class="muted">' + d.results.participants + ' người đã tham gia</p>';
   d.results.questions.forEach((item, i) => {
     html += '<p><b>Câu ' + (i + 1) + ':</b> ' + esc(item.question.content) + '</p>';
@@ -216,22 +260,19 @@ async function loadPublicResults() {
       item.counts.forEach(c => { html += '<p>' + esc(c.option) + ': ' + c.count + ' lượt</p>'; });
     }
   });
-  box.innerHTML += html;
+  el.innerHTML = html;
 }
 
 function showDone(html) {
   const box = document.getElementById('doneBox');
   box.classList.remove('hidden');
-  box.innerHTML = '<div class="card center"><h2>✔ ' + html + '</h2></div>';
+  box.innerHTML = '<div class="card center"><h2>✔ ' + html + '</h2></div><div id="pubResults"></div>';
 }
 
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-// Tu dong cap nhat danh sach cau hoi moi 5 giay khi dang xem trang hoi dap
-// (chi ve lai #qaList nen khong xoa o nhap cua nguoi dung)
-setInterval(() => {
-  if (activity && activity.type === 'qa' && !document.getElementById('contentBox').classList.contains('hidden')) loadQA();
-}, 5000);
+// Cap nhat truc tiep qua Socket.IO (rt) + polling du phong trong realtime.js;
+// khong con setInterval 5s co dinh o day nua.
 
 load();
 </script>
