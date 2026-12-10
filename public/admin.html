@@ -80,6 +80,7 @@
         <button class="small" onclick="exportExcel()">Xuất Excel</button>
       </div>
 
+      <div id="questionSection">
       <h3>Thêm câu hỏi</h3>
       <textarea id="qContent" placeholder="Nội dung câu hỏi"></textarea>
       <select id="qType" onchange="qTypeChanged()">
@@ -101,6 +102,13 @@
       </div>
       <p class="err" id="qErr"></p>
       <div id="qList"></div>
+      </div>
+
+      <div id="qaSection" class="hidden">
+        <h3>Hỏi đáp</h3>
+        <p class="muted">Câu hỏi nhiều vote nhất xếp lên đầu. Trả lời, ẩn/hiện hoặc xóa câu hỏi tại đây.</p>
+        <div id="qaAdminList"><p class="muted">Chưa có câu hỏi nào.</p></div>
+      </div>
 
       <h3>Kết quả</h3>
       <p class="muted" id="resSummary"></p>
@@ -214,6 +222,10 @@ async function openDetail(id) {
   document.getElementById('detailQr').src = '/api/activities/' + a.id + '/qr?' + Date.now();
   document.getElementById('detailLink').textContent = location.origin + '/join/' + a.code;
   document.getElementById('detailCard').scrollIntoView({ behavior: 'smooth' });
+  const isQa = a.type === 'qa';
+  document.getElementById('qaSection').classList.toggle('hidden', !isQa);
+  document.getElementById('questionSection').classList.toggle('hidden', isQa);
+  if (isQa) loadQaAdmin();
   loadQuestions();
   refreshResults();
   loadAttendance();
@@ -280,6 +292,45 @@ async function addQuestion() {
 async function deleteQuestion(qid) {
   await api('/api/activities/' + currentId + '/questions/' + qid, { method: 'DELETE' });
   loadQuestions();
+}
+
+// --- Hoi dap Q&A (chi hien voi hoat dong loai qa) ---
+async function loadQaAdmin() {
+  if (!currentId) return;
+  const box = document.getElementById('qaAdminList');
+  // Khong ve lai khi admin dang go cau tra loi
+  if (box && box.contains(document.activeElement)) return;
+  const r = await api('/api/activities/' + currentId + '/qa');
+  const d = await r.json();
+  if (!r.ok) return;
+  if (!d.questions.length) { box.innerHTML = '<p class="muted">Chưa có câu hỏi nào.</p>'; return; }
+  box.innerHTML = d.questions.map(q =>
+    '<div class="item"' + (q.hidden ? ' style="opacity:.55"' : '') + '>'
+    + '<p><b>' + esc(q.name) + '</b> <span class="muted">' + new Date(q.createdAt).toLocaleString('vi-VN') + '</span> • 👍 ' + q.votes + ' vote' + (q.hidden ? ' • <b>ĐÃ ẨN</b>' : '') + '</p>'
+    + '<p>' + esc(q.text) + '</p>'
+    + (q.answer ? '<p class="ok">💬 Trả lời: ' + esc(q.answer) + '</p>' : '')
+    + '<textarea id="qaAns_' + q.id + '" placeholder="Nhập câu trả lời…" style="margin-top:6px">' + esc(q.answer || '') + '</textarea>'
+    + '<div class="row"><button class="small" onclick="answerQA(\'' + q.id + '\')">Trả lời</button>'
+    + '<button class="small secondary" onclick="toggleHideQA(\'' + q.id + '\',' + (!q.hidden) + ')">' + (q.hidden ? 'Hiện lại' : 'Ẩn câu hỏi') + '</button>'
+    + '<button class="small danger" onclick="deleteQa(\'' + q.id + '\')">Xóa</button></div></div>'
+  ).join('');
+}
+
+async function answerQA(qid) {
+  const answer = document.getElementById('qaAns_' + qid).value;
+  await api('/api/activities/' + currentId + '/qa/' + qid, { method: 'PUT', body: JSON.stringify({ answer }) });
+  loadQaAdmin();
+}
+
+async function toggleHideQA(qid, hidden) {
+  await api('/api/activities/' + currentId + '/qa/' + qid, { method: 'PUT', body: JSON.stringify({ hidden }) });
+  loadQaAdmin();
+}
+
+async function deleteQa(qid) {
+  if (!confirm('Xóa câu hỏi này?')) return;
+  await api('/api/activities/' + currentId + '/qa/' + qid, { method: 'DELETE' });
+  loadQaAdmin();
 }
 
 async function refreshResults() {
@@ -360,7 +411,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 })();
 
 // Tu dong cap nhat ket qua moi 5 giay khi dang mo chi tiet
-setInterval(() => { if (currentId && !document.getElementById('detailCard').classList.contains('hidden')) { refreshResults(); loadAttendance(); } }, 5000);
+setInterval(() => { if (currentId && !document.getElementById('detailCard').classList.contains('hidden')) { refreshResults(); loadAttendance(); if (!document.getElementById('qaSection').classList.contains('hidden')) loadQaAdmin(); } }, 5000);
 </script>
 </body>
 </html>

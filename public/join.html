@@ -94,19 +94,49 @@ function renderQA() {
   box.innerHTML = '<h2>Đặt câu hỏi</h2>'
     + '<textarea id="qaText" placeholder="Nhập câu hỏi của bạn…"></textarea>'
     + '<button onclick="sendQA()">Gửi câu hỏi</button><p class="ok" id="qaOk"></p>'
-    + '<p class="muted">Chức năng hỏi đáp đầy đủ (xem + vote câu hỏi) sẽ có ở bản sau. Bản MVP này ghi nhận câu hỏi của bạn vào phần trả lời.</p>';
+    + '<h3>Câu hỏi của mọi người</h3><p class="muted">Câu hỏi nhiều vote nhất xếp lên đầu — bấm Vote cho câu bạn quan tâm.</p>'
+    + '<div id="qaList"><p class="muted">Đang tải…</p></div>';
+  loadQA();
+}
+
+async function loadQA() {
+  const list = document.getElementById('qaList');
+  if (!list) return;
+  const r = await fetch('/api/join/' + code + '/qa');
+  if (!r.ok) return;
+  const d = await r.json();
+  if (!d.questions.length) {
+    list.innerHTML = '<p class="muted">Chưa có câu hỏi nào. Hãy là người đầu tiên đặt câu hỏi nhé.</p>';
+    return;
+  }
+  list.innerHTML = d.questions.map(q =>
+    '<div class="item"><p><b>' + esc(q.name) + '</b> <span class="muted">' + new Date(q.createdAt).toLocaleString('vi-VN') + '</span></p>'
+    + '<p>' + esc(q.text) + '</p>'
+    + (q.answer ? '<p class="ok">💬 Trả lời: ' + esc(q.answer) + '</p>' : '')
+    + '<p><button class="small" ' + (q.voted ? 'disabled' : '') + ' onclick="voteQA(\'' + q.id + '\')">👍 Vote (' + q.votes + ')</button> '
+    + (q.voted ? '<span class="muted">Bạn đã vote câu này</span>' : '') + '</p></div>'
+  ).join('');
 }
 
 async function sendQA() {
   const text = document.getElementById('qaText').value.trim();
-  if (!text) return;
-  const r = await fetch('/api/activities/' + activity.id + '/responses', {
+  const okEl = document.getElementById('qaOk');
+  if (!text) { okEl.textContent = 'Nhập câu hỏi trước nhé.'; return; }
+  const r = await fetch('/api/join/' + code + '/qa', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: myName, answers: [{ questionId: 'qa', answer: text }] }),
+    body: JSON.stringify({ name: myName, text }),
   });
   const d = await r.json();
-  document.getElementById('qaOk').textContent = r.ok ? 'Đã gửi câu hỏi, cảm ơn bạn!' : (d.error || 'Lỗi');
-  if (r.ok) document.getElementById('qaText').value = '';
+  if (!r.ok) { okEl.textContent = d.error || 'Lỗi'; return; }
+  document.getElementById('qaText').value = '';
+  okEl.textContent = 'Đã gửi câu hỏi, cảm ơn bạn!';
+  loadQA();
+}
+
+async function voteQA(qid) {
+  const r = await fetch('/api/join/' + code + '/qa/' + qid + '/vote', { method: 'POST' });
+  if (!r.ok && r.status !== 409) return;
+  loadQA();
 }
 
 function renderQuestions() {
@@ -195,6 +225,12 @@ function showDone(html) {
 }
 
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// Tu dong cap nhat danh sach cau hoi moi 5 giay khi dang xem trang hoi dap
+// (chi ve lai #qaList nen khong xoa o nhap cua nguoi dung)
+setInterval(() => {
+  if (activity && activity.type === 'qa' && !document.getElementById('contentBox').classList.contains('hidden')) loadQA();
+}, 5000);
 
 load();
 </script>

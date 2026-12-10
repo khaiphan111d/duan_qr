@@ -47,6 +47,17 @@ function publicQuestion(q, withAnswer) {
   return out;
 }
 
+// Cau hoi Q&A tra ve cho client: an danh sach voters (chua sessionId),
+// chi bao phien hien tai da vote cau nay hay chua.
+function publicQaQuestion(q, sessionId) {
+  return {
+    id: q.id, name: q.name, text: q.text, answer: q.answer || null,
+    hidden: !!q.hidden, votes: q.votes || 0,
+    voted: Array.isArray(q.voters) && sessionId ? q.voters.includes(sessionId) : false,
+    createdAt: q.createdAt,
+  };
+}
+
 // Cham diem 1 cau trac nghiem. answer: so (single/scale) | mang so (multiple) | chuoi (text)
 function scoreQuestion(q, answer) {
   if (q.qtype === 'single') {
@@ -385,6 +396,79 @@ async function main() {
   app.get('/api/activities/:id/attendance', auth, loadOwnedActivity, async (req, res) => {
     const list = await store.listAttendance(req.activity.id);
     res.json({ attendance: list });
+  });
+
+  // --- Hoi dap Q&A ---
+  // Nguoi tham gia: xem danh sach cau hoi (chi cau chua an), xep theo vote giam dan
+  app.get('/api/join/:code/qa', async (req, res) => {
+    const a = await store.getActivityByCode(req.params.code);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong voi ma nay' });
+    if (a.type !== 'qa') return res.status(400).json({ error: 'Hoat dong nay khong phai loai hoi dap' });
+    const list = await store.listQaQuestions(a.id, false);
+    res.json({ questions: list.map((q) => publicQaQuestion(q, req.sessionId)) });
+  });
+
+  // Nguoi tham gia: gui cau hoi
+  app.post('/api/join/:code/qa', async (req, res) => {
+    const a = await store.getActivityByCode(req.params.code);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong voi ma nay' });
+    if (a.type !== 'qa') return res.status(400).json({ error: 'Hoat dong nay khong phai loai hoi dap' });
+    if (a.status !== 'open') return res.status(403).json({ error: 'Hoat dong chua mo hoac da dong' });
+    const { name, text } = req.body || {};
+    if (!name || !String(name).trim()) return res.status(400).json({ error: 'Nhap ten cua ban' });
+    if (!text || !String(text).trim()) return res.status(400).json({ error: 'Nhap cau hoi cua ban' });
+    if (String(text).length > 500) return res.status(400).json({ error: 'Cau hoi toi da 500 ky tu' });
+    const q = await store.addQaQuestion(a.id, {
+      name: String(name).trim().slice(0, 100),
+      text: String(text).trim(),
+    });
+    res.status(201).json({ question: publicQaQuestion(q, req.sessionId) });
+  });
+
+  // Nguoi tham gia: vote 1 cau hoi (1 phien chi vote 1 lan / cau)
+  app.post('/api/join/:code/qa/:qid/vote', async (req, res) => {
+    const a = await store.getActivityByCode(req.params.code);
+    if (!a) return res.status(404).json({ error: 'Khong tim thay hoat dong voi ma nay' });
+    if (a.type !== 'qa') return res.status(400).json({ error: 'Hoat dong nay khong phai loai hoi dap' });
+    if (a.status !== 'open') return res.status(403).json({ error: 'Hoat dong chua mo hoac da dong' });
+    const r = await store.voteQaQuestion(a.id, req.params.qid, req.sessionId);
+    if (!r) return res.status(404).json({ error: 'Khong tim thay cau hoi' });
+    if (r.already) {
+      return res.status(409).json({ error: 'Ban da vote cau hoi nay roi', question: publicQaQuestion(r.question, req.sessionId) });
+    }
+    res.json({ question: publicQaQuestion(r.question, req.sessionId) });
+  });
+
+  // Admin: xem tat ca cau hoi (gom ca cau da an)
+  app.get('/api/activities/:id/qa', auth, loadOwnedActivity, async (req, res) => {
+    if (req.activity.type !== 'qa') return res.status(400).json({ error: 'Hoat dong nay khong phai loai hoi dap' });
+    const list = await store.listQaQuestions(req.activity.id, true);
+    res.json({ questions: list.map((q) => publicQaQuestion(q, null)) });
+  });
+
+  // Admin: tra loi / an-hien cau hoi
+  app.put('/api/activities/:id/qa/:qid', auth, loadOwnedActivity, async (req, res) => {
+    if (req.activity.type !== 'qa') return res.status(400).json({ error: 'Hoat dong nay khong phai loai hoi dap' });
+    const { answer, hidden } = req.body || {};
+    const patch = {};
+    if (answer !== undefined) {
+      if (typeof answer !== 'string' || answer.length > 1000) {
+        return res.status(400).json({ error: 'Cau tra loi toi da 1000 ky tu' });
+      }
+      patch.answer = answer.trim() || null;
+    }
+    if (hidden !== undefined) patch.hidden = !!hidden;
+    const q = await store.updateQaQuestion(req.activity.id, req.params.qid, patch);
+    if (!q) return res.status(404).json({ error: 'Khong tim thay cau hoi' });
+    res.json({ question: publicQaQuestion(q, null) });
+  });
+
+  // Admin: xoa cau hoi
+  app.delete('/api/activities/:id/qa/:qid', auth, loadOwnedActivity, async (req, res) => {
+    if (req.activity.type !== 'qa') return res.status(400).json({ error: 'Hoat dong nay khong phai loai hoi dap' });
+    const ok = await store.deleteQaQuestion(req.activity.id, req.params.qid);
+    if (!ok) return res.status(404).json({ error: 'Khong tim thay cau hoi' });
+    res.json({ ok: true });
   });
 
   // --- Trang tinh ---

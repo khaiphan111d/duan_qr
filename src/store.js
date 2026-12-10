@@ -40,6 +40,7 @@ function createMemoryStore() {
   const questions = new Map(); // activityId -> [question]
   const responses = []; // {id, activityId, questionId, sessionId, name, answer, score, createdAt}
   const attendance = []; // {id, activityId, name, createdAt}
+  const qaQuestions = []; // {id, activityId, name, text, answer, hidden, votes, voters:[sessionId], createdAt}
 
   return {
     mode: 'memory',
@@ -104,6 +105,9 @@ function createMemoryStore() {
       for (let i = attendance.length - 1; i >= 0; i--) {
         if (attendance[i].activityId === id) attendance.splice(i, 1);
       }
+      for (let i = qaQuestions.length - 1; i >= 0; i--) {
+        if (qaQuestions[i].activityId === id) qaQuestions.splice(i, 1);
+      }
       return true;
     },
     async addQuestion(activityId, { content, qtype, options, correct, points }) {
@@ -160,6 +164,44 @@ function createMemoryStore() {
         .filter((a) => a.activityId === activityId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     },
+    // --- Hoi dap Q&A ---
+    async addQaQuestion(activityId, { name, text }) {
+      const rec = {
+        id: genId(), activityId, name, text,
+        answer: null, hidden: false, votes: 0, voters: [], createdAt: nowIso(),
+      };
+      qaQuestions.push(rec);
+      return rec;
+    },
+    async listQaQuestions(activityId, includeHidden) {
+      return qaQuestions
+        .filter((q) => q.activityId === activityId && (includeHidden || !q.hidden))
+        .sort((a, b) => (b.votes - a.votes) || a.createdAt.localeCompare(b.createdAt));
+    },
+    async getQaQuestion(activityId, questionId) {
+      return qaQuestions.find((q) => q.activityId === activityId && q.id === questionId) || null;
+    },
+    async voteQaQuestion(activityId, questionId, sessionId) {
+      const q = await this.getQaQuestion(activityId, questionId);
+      if (!q || q.hidden) return null;
+      if (q.voters.includes(sessionId)) return { already: true, question: q };
+      q.voters.push(sessionId);
+      q.votes = q.voters.length;
+      return { already: false, question: q };
+    },
+    async updateQaQuestion(activityId, questionId, patch) {
+      const q = await this.getQaQuestion(activityId, questionId);
+      if (!q) return null;
+      if (patch.answer !== undefined) q.answer = patch.answer;
+      if (patch.hidden !== undefined) q.hidden = patch.hidden;
+      return q;
+    },
+    async deleteQaQuestion(activityId, questionId) {
+      const i = qaQuestions.findIndex((q) => q.activityId === activityId && q.id === questionId);
+      if (i === -1) return false;
+      qaQuestions.splice(i, 1);
+      return true;
+    },
   };
 }
 
@@ -194,6 +236,7 @@ function createMongoStore(uri) {
       await col('questions').createIndex({ activityId: 1, ord: 1 });
       await col('responses').createIndex({ activityId: 1, sessionId: 1 });
       await col('attendance').createIndex({ activityId: 1, name: 1 }, { unique: true });
+      await col('qa_questions').createIndex({ activityId: 1, votes: -1 });
     },
     async createUser({ email, name, passwordHash }) {
       const user = { _id: genId(), email, name, passwordHash, createdAt: nowIso() };
@@ -254,6 +297,7 @@ function createMongoStore(uri) {
       await col('questions').deleteMany({ activityId: id });
       await col('responses').deleteMany({ activityId: id });
       await col('attendance').deleteMany({ activityId: id });
+      await col('qa_questions').deleteMany({ activityId: id });
       return true;
     },
     async addQuestion(activityId, { content, qtype, options, correct, points }) {
@@ -312,6 +356,50 @@ function createMongoStore(uri) {
     async listAttendance(activityId) {
       const docs = await col('attendance').find({ activityId }).sort({ createdAt: 1 }).toArray();
       return docs.map(stripId);
+    },
+    // --- Hoi dap Q&A ---
+    async addQaQuestion(activityId, { name, text }) {
+      const rec = {
+        _id: genId(), activityId, name, text,
+        answer: null, hidden: false, votes: 0, voters: [], createdAt: nowIso(),
+      };
+      await col('qa_questions').insertOne(rec);
+      return stripId(rec);
+    },
+    async listQaQuestions(activityId, includeHidden) {
+      const filter = { activityId };
+      if (!includeHidden) filter.hidden = false;
+      const docs = await col('qa_questions').find(filter).sort({ votes: -1, createdAt: 1 }).toArray();
+      return docs.map(stripId);
+    },
+    async getQaQuestion(activityId, questionId) {
+      return stripId(await col('qa_questions').findOne({ _id: questionId, activityId }));
+    },
+    async voteQaQuestion(activityId, questionId, sessionId) {
+      // Update nguyen tu: chi tang vote khi phien nay chua vote cau nay.
+      const r = await col('qa_questions').updateOne(
+        { _id: questionId, activityId, hidden: false, voters: { $ne: sessionId } },
+        { $inc: { votes: 1 }, $addToSet: { voters: sessionId } }
+      );
+      if (r.matchedCount === 0) {
+        const q = await this.getQaQuestion(activityId, questionId);
+        if (!q || q.hidden) return null;
+        return { already: true, question: q };
+      }
+      return { already: false, question: await this.getQaQuestion(activityId, questionId) };
+    },
+    async updateQaQuestion(activityId, questionId, patch) {
+      const sets = {};
+      if (patch.answer !== undefined) sets.answer = patch.answer;
+      if (patch.hidden !== undefined) sets.hidden = patch.hidden;
+      if (!Object.keys(sets).length) return this.getQaQuestion(activityId, questionId);
+      const r = await col('qa_questions').updateOne({ _id: questionId, activityId }, { $set: sets });
+      if (r.matchedCount === 0) return null;
+      return this.getQaQuestion(activityId, questionId);
+    },
+    async deleteQaQuestion(activityId, questionId) {
+      const r = await col('qa_questions').deleteOne({ _id: questionId, activityId });
+      return r.deletedCount > 0;
     },
   };
 }
