@@ -321,8 +321,18 @@ async function createStore() {
   const uri = process.env.MONGODB_URI;
   if (uri) {
     const store = createMongoStore(uri);
-    await store.init();
-    return store;
+    try {
+      await store.init();
+      return store;
+    } catch (e) {
+      // Sai mat khau / khong noi duoc Atlas thi KHONG lam sap deploy:
+      // chay tam bang bo nho, sua lai MONGODB_URI tren Render roi deploy lai la xong.
+      // (Khong in URI ra log — trong do co mat khau.)
+      console.warn('[WARN] Khong noi duoc MongoDB, tam dung bo nho tam — kiem tra lai MONGODB_URI:', e && e.message ? e.message : e);
+      const mem = createMemoryStore();
+      mem.mongoError = e && e.message ? String(e.message) : 'Khong noi duoc MongoDB';
+      return mem;
+    }
   }
   console.warn('[WARN] MONGODB_URI chua cau hinh, dang dung bo nho tam — du lieu mat khi restart.');
   return createMemoryStore();

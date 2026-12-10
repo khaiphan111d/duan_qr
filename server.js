@@ -98,7 +98,9 @@ async function main() {
   }
 
   app.get('/api/health', (req, res) => {
-    res.json({ ok: true, mode: store.mode, time: new Date().toISOString() });
+    const out = { ok: true, mode: store.mode, time: new Date().toISOString() };
+    if (store.mongoError) out.mongo_error = store.mongoError;
+    res.json(out);
   });
 
   app.post('/api/auth/register', async (req, res) => {
