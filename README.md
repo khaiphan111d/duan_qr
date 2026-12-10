@@ -11,8 +11,8 @@ Tạ Tiến Đạt — Cao đẳng TT&MMT K16C, Trường CĐ Kỹ thuật – C
 
 - Backend: Node.js + Express
 - Frontend: HTML/CSS/JS thuần trong `public/` (không cần build)
-- Database: Postgres qua `DATABASE_URL` (Supabase). Chưa có
-  `DATABASE_URL` thì tự chạy bằng bộ nhớ tạm (mất dữ liệu khi restart).
+- Database: MongoDB Atlas qua `MONGODB_URI` (driver `mongodb` chính thức).
+  Chưa có `MONGODB_URI` thì tự chạy bằng bộ nhớ tạm (mất dữ liệu khi restart).
 - QR: thư viện `qrcode`; biểu đồ: Chart.js qua CDN.
 
 ## Chạy local
@@ -28,7 +28,7 @@ Biến môi trường (không bắt buộc khi chạy thử):
 | Biến | Mô tả |
 | --- | --- |
 | `PORT` | Cổng chạy (mặc định 3000; Render tự cấp) |
-| `DATABASE_URL` | Connection string Postgres (Supabase). Không có = dùng bộ nhớ tạm |
+| `MONGODB_URI` | Connection string MongoDB Atlas, dạng `mongodb+srv://<user>:<password>@<cluster>/?...`. Không có = dùng bộ nhớ tạm |
 | `JWT_SECRET` | Khóa ký token đăng nhập. Không có = tự sinh mỗi lần khởi động |
 
 ## API chính
@@ -46,5 +46,5 @@ Biến môi trường (không bắt buộc khi chạy thử):
 ## Deploy Render
 
 Push code lên nhánh `main`, Render service `duan_qr` tự deploy lại.
-Vào tab Environment của service thêm `DATABASE_URL` (Supabase) và
+Vào tab Environment của service thêm `MONGODB_URI` (MongoDB Atlas) và
 `JWT_SECRET`. File `render.yaml` ở gốc repo mô tả cấu hình service.

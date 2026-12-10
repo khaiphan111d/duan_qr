@@ -1,6 +1,6 @@
 // src/store.js — Lop luu tru 2 che do:
-//  - Co DATABASE_URL: dung Postgres (Supabase) qua thu vien pg, tu tao bang.
-//  - Khong co DATABASE_URL: luu trong bo nho (mat du lieu khi restart).
+//  - Co MONGODB_URI: dung MongoDB Atlas (driver mongodb chinh thuc), db "smart-interaction".
+//  - Khong co MONGODB_URI: luu trong bo nho (mat du lieu khi restart).
 // Ca 2 che do dung chung 1 interface bat dong bo de server.js khong phai re.
 
 const crypto = require('crypto');
@@ -20,8 +20,17 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+// Chuan hoa patch tu server.js: server gui khoa snake_case (show_results,
+// starts_at, ends_at) — doi sang camelCase dung trong doi tuong activity.
+function normalizeActivityPatch(patch) {
+  const map = { show_results: 'showResults', starts_at: 'startsAt', ends_at: 'endsAt' };
+  const out = {};
+  for (const [k, v] of Object.entries(patch)) out[map[k] || k] = v;
+  return out;
+}
+
 // ---------------------------------------------------------------------------
-// Bo nho tam
+// Bo nho tam (giu nguyen nhu ban cu, chi sua updateActivity de chuan hoa patch)
 // ---------------------------------------------------------------------------
 function createMemoryStore() {
   const users = new Map(); // id -> user
@@ -80,7 +89,7 @@ function createMemoryStore() {
     async updateActivity(id, userId, patch) {
       const a = activities.get(id);
       if (!a || a.userId !== userId) return null;
-      Object.assign(a, patch);
+      Object.assign(a, normalizeActivityPatch(patch));
       return a;
     },
     async deleteActivity(id, userId) {
@@ -155,289 +164,167 @@ function createMemoryStore() {
 }
 
 // ---------------------------------------------------------------------------
-// Postgres (Supabase)
+// MongoDB (Atlas) — driver mongodb chinh thuc, khong dung mongoose
 // ---------------------------------------------------------------------------
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  email TEXT UNIQUE NOT NULL,
-  name TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS activities (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  type TEXT NOT NULL,
-  code TEXT UNIQUE NOT NULL,
-  status TEXT NOT NULL DEFAULT 'draft',
-  show_results BOOLEAN NOT NULL DEFAULT false,
-  starts_at TIMESTAMPTZ,
-  ends_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS questions (
-  id TEXT PRIMARY KEY,
-  activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
-  content TEXT NOT NULL,
-  qtype TEXT NOT NULL,
-  options JSONB NOT NULL DEFAULT '[]',
-  correct JSONB,
-  points INTEGER NOT NULL DEFAULT 0,
-  ord INTEGER NOT NULL DEFAULT 0,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS responses (
-  id TEXT PRIMARY KEY,
-  activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
-  question_id TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  name TEXT NOT NULL DEFAULT '',
-  answer JSONB,
-  score INTEGER NOT NULL DEFAULT 0,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS attendance (
-  id TEXT PRIMARY KEY,
-  activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE(activity_id, name)
-);
-CREATE INDEX IF NOT EXISTS idx_responses_activity ON responses(activity_id);
-CREATE INDEX IF NOT EXISTS idx_questions_activity ON questions(activity_id);
-`;
+const DB_NAME = 'smart-interaction';
 
-function rowToActivity(r) {
-  return {
-    id: r.id, userId: r.user_id, title: r.title, description: r.description,
-    type: r.type, code: r.code, status: r.status, showResults: r.show_results,
-    startsAt: r.starts_at ? new Date(r.starts_at).toISOString() : null,
-    endsAt: r.ends_at ? new Date(r.ends_at).toISOString() : null,
-    createdAt: new Date(r.created_at).toISOString(),
-  };
+// Mongo luu _id (chuoi UUID); server.js dung truong id — doi _id -> id khi doc ra.
+function stripId(doc) {
+  if (!doc) return null;
+  const { _id, ...rest } = doc;
+  return { id: _id, ...rest };
 }
 
-function rowToQuestion(r) {
-  return {
-    id: r.id, activityId: r.activity_id, content: r.content, qtype: r.qtype,
-    options: r.options || [], correct: r.correct ?? null, points: r.points,
-    ord: r.ord, createdAt: new Date(r.created_at).toISOString(),
-  };
-}
+function createMongoStore(uri) {
+  const { MongoClient } = require('mongodb');
+  const client = new MongoClient(uri);
+  let db = null;
 
-function rowToUser(r) {
-  return {
-    id: r.id, email: r.email, name: r.name, passwordHash: r.password_hash,
-    createdAt: new Date(r.created_at).toISOString(),
-  };
-}
-
-function createPgStore(connectionString) {
-  const { Pool } = require('pg');
-  const pool = new Pool({ connectionString, ssl: { rejectUnauthorized: false } });
-  let ready = null;
-
-  function ensure() {
-    if (!ready) ready = pool.query(SCHEMA).catch((e) => { ready = null; throw e; });
-    return ready;
+  function col(name) {
+    return db.collection(name);
   }
 
   return {
-    mode: 'postgres',
+    mode: 'mongodb',
     async init() {
-      await ensure();
+      await client.connect();
+      db = client.db(DB_NAME);
+      await col('users').createIndex({ email: 1 }, { unique: true });
+      await col('activities').createIndex({ code: 1 }, { unique: true });
+      await col('questions').createIndex({ activityId: 1, ord: 1 });
+      await col('responses').createIndex({ activityId: 1, sessionId: 1 });
+      await col('attendance').createIndex({ activityId: 1, name: 1 }, { unique: true });
     },
     async createUser({ email, name, passwordHash }) {
-      await ensure();
-      const id = genId();
+      const user = { _id: genId(), email, name, passwordHash, createdAt: nowIso() };
       try {
-        const r = await pool.query(
-          'INSERT INTO users(id, email, name, password_hash) VALUES($1,$2,$3,$4) RETURNING *',
-          [id, email, name, passwordHash]
-        );
-        return rowToUser(r.rows[0]);
+        await col('users').insertOne(user);
       } catch (e) {
-        if (e.code === '23505') {
+        if (e.code === 11000) {
           const err = new Error('Email da ton tai');
           err.code = 'EMAIL_EXISTS';
           throw err;
         }
         throw e;
       }
+      return stripId(user);
     },
     async findUserByEmail(email) {
-      await ensure();
-      const r = await pool.query('SELECT * FROM users WHERE email=$1', [email]);
-      return r.rows[0] ? rowToUser(r.rows[0]) : null;
+      return stripId(await col('users').findOne({ email }));
     },
     async findUserById(id) {
-      await ensure();
-      const r = await pool.query('SELECT * FROM users WHERE id=$1', [id]);
-      return r.rows[0] ? rowToUser(r.rows[0]) : null;
+      return stripId(await col('users').findOne({ _id: id }));
     },
     async createActivity({ userId, title, description, type, showResults, startsAt, endsAt }) {
-      await ensure();
       for (let attempt = 0; attempt < 5; attempt++) {
-        const code = genCode();
+        const a = {
+          _id: genId(), userId, title, description: description || '', type,
+          code: genCode(), status: 'draft', showResults: !!showResults,
+          startsAt: startsAt || null, endsAt: endsAt || null, createdAt: nowIso(),
+        };
         try {
-          const r = await pool.query(
-            `INSERT INTO activities(id, user_id, title, description, type, code, show_results, starts_at, ends_at)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-            [genId(), userId, title, description || '', type, code, !!showResults, startsAt || null, endsAt || null]
-          );
-          return rowToActivity(r.rows[0]);
+          await col('activities').insertOne(a);
+          return stripId(a);
         } catch (e) {
-          if (e.code !== '23505' || attempt === 4) throw e;
+          if (e.code !== 11000 || attempt === 4) throw e; // trung ma -> sinh lai
         }
       }
       throw new Error('Khong tao duoc ma tham gia');
     },
     async listActivities(userId) {
-      await ensure();
-      const r = await pool.query(
-        'SELECT * FROM activities WHERE user_id=$1 ORDER BY created_at DESC', [userId]
-      );
-      return r.rows.map(rowToActivity);
+      const docs = await col('activities').find({ userId }).sort({ createdAt: -1 }).toArray();
+      return docs.map(stripId);
     },
     async getActivity(id) {
-      await ensure();
-      const r = await pool.query('SELECT * FROM activities WHERE id=$1', [id]);
-      return r.rows[0] ? rowToActivity(r.rows[0]) : null;
+      return stripId(await col('activities').findOne({ _id: id }));
     },
     async getActivityByCode(code) {
-      await ensure();
-      const r = await pool.query('SELECT * FROM activities WHERE code=$1', [String(code).toUpperCase()]);
-      return r.rows[0] ? rowToActivity(r.rows[0]) : null;
+      return stripId(await col('activities').findOne({ code: String(code).toUpperCase() }));
     },
     async updateActivity(id, userId, patch) {
-      await ensure();
-      const allowed = ['title', 'description', 'type', 'status', 'show_results', 'starts_at', 'ends_at'];
-      const sets = [];
-      const vals = [];
-      for (const [k, v] of Object.entries(patch)) {
-        if (!allowed.includes(k)) continue;
-        vals.push(v);
-        sets.push(`${k}=$${vals.length}`);
-      }
-      if (!sets.length) return this.getActivity(id);
-      vals.push(id, userId);
-      const r = await pool.query(
-        `UPDATE activities SET ${sets.join(', ')} WHERE id=$${vals.length - 1} AND user_id=$${vals.length} RETURNING *`,
-        vals
-      );
-      return r.rows[0] ? rowToActivity(r.rows[0]) : null;
+      const sets = normalizeActivityPatch(patch);
+      if (!Object.keys(sets).length) return this.getActivity(id);
+      const r = await col('activities').updateOne({ _id: id, userId }, { $set: sets });
+      if (r.matchedCount === 0) return null;
+      return this.getActivity(id);
     },
     async deleteActivity(id, userId) {
-      await ensure();
-      const r = await pool.query('DELETE FROM activities WHERE id=$1 AND user_id=$2', [id, userId]);
-      return r.rowCount > 0;
+      const r = await col('activities').deleteOne({ _id: id, userId });
+      if (r.deletedCount === 0) return false;
+      await col('questions').deleteMany({ activityId: id });
+      await col('responses').deleteMany({ activityId: id });
+      await col('attendance').deleteMany({ activityId: id });
+      return true;
     },
     async addQuestion(activityId, { content, qtype, options, correct, points }) {
-      await ensure();
       const a = await this.getActivity(activityId);
       if (!a) return null;
-      const r = await pool.query('SELECT COALESCE(MAX(ord), -1) + 1 AS o FROM questions WHERE activity_id=$1', [activityId]);
-      const ord = r.rows[0].o;
-      const res = await pool.query(
-        `INSERT INTO questions(id, activity_id, content, qtype, options, correct, points, ord)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [genId(), activityId, content, qtype, JSON.stringify(options || []),
-         correct === undefined || correct === null ? null : JSON.stringify(correct), points || 0, ord]
-      );
-      return rowToQuestion(res.rows[0]);
+      const ord = await col('questions').countDocuments({ activityId });
+      const q = {
+        _id: genId(), activityId, content, qtype,
+        options: options || [], correct: correct ?? null,
+        points: points || 0, ord, createdAt: nowIso(),
+      };
+      await col('questions').insertOne(q);
+      return stripId(q);
     },
     async listQuestions(activityId) {
-      await ensure();
-      const r = await pool.query('SELECT * FROM questions WHERE activity_id=$1 ORDER BY ord ASC', [activityId]);
-      return r.rows.map(rowToQuestion);
+      const docs = await col('questions').find({ activityId }).sort({ ord: 1 }).toArray();
+      return docs.map(stripId);
     },
     async deleteQuestion(activityId, questionId) {
-      await ensure();
-      const r = await pool.query(
-        'DELETE FROM questions WHERE id=$1 AND activity_id=$2', [questionId, activityId]
-      );
-      return r.rowCount > 0;
+      const r = await col('questions').deleteOne({ _id: questionId, activityId });
+      return r.deletedCount > 0;
     },
     async hasSubmitted(activityId, sessionId) {
-      await ensure();
-      const r = await pool.query(
-        'SELECT 1 FROM responses WHERE activity_id=$1 AND session_id=$2 LIMIT 1',
-        [activityId, sessionId]
+      const doc = await col('responses').findOne(
+        { activityId, sessionId }, { projection: { _id: 1 } }
       );
-      return r.rowCount > 0;
+      return doc !== null;
     },
     async submitResponses(activityId, sessionId, name, rows) {
-      await ensure();
-      const out = [];
-      for (const r of rows) {
-        const res = await pool.query(
-          `INSERT INTO responses(id, activity_id, question_id, session_id, name, answer, score)
-           VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-          [genId(), activityId, r.questionId, sessionId, name,
-           r.answer === undefined ? null : JSON.stringify(r.answer), r.score || 0]
-        );
-        const row = res.rows[0];
-        out.push({
-          id: row.id, activityId: row.activity_id, questionId: row.question_id,
-          sessionId: row.session_id, name: row.name, answer: row.answer,
-          score: row.score, createdAt: new Date(row.created_at).toISOString(),
-        });
-      }
-      return out;
+      // rows: [{questionId, answer, score}]
+      const docs = rows.map((r) => ({
+        _id: genId(), activityId, questionId: r.questionId, sessionId,
+        name, answer: r.answer, score: r.score || 0, createdAt: nowIso(),
+      }));
+      if (docs.length) await col('responses').insertMany(docs);
+      return docs.map(stripId);
     },
     async listResponses(activityId) {
-      await ensure();
-      const r = await pool.query(
-        'SELECT * FROM responses WHERE activity_id=$1 ORDER BY created_at ASC', [activityId]
-      );
-      return r.rows.map((row) => ({
-        id: row.id, activityId: row.activity_id, questionId: row.question_id,
-        sessionId: row.session_id, name: row.name, answer: row.answer,
-        score: row.score, createdAt: new Date(row.created_at).toISOString(),
-      }));
+      const docs = await col('responses').find({ activityId }).sort({ createdAt: 1 }).toArray();
+      return docs.map(stripId);
     },
     async addAttendance(activityId, name) {
-      await ensure();
-      const r = await pool.query(
-        `INSERT INTO attendance(id, activity_id, name) VALUES($1,$2,$3)
-         ON CONFLICT(activity_id, name) DO NOTHING RETURNING *`,
-        [genId(), activityId, name]
-      );
-      if (r.rows[0]) {
-        const row = r.rows[0];
-        return { id: row.id, activityId: row.activity_id, name: row.name, createdAt: new Date(row.created_at).toISOString() };
+      const existing = await col('attendance').findOne({ activityId, name });
+      if (existing) return stripId(existing);
+      const rec = { _id: genId(), activityId, name, createdAt: nowIso() };
+      try {
+        await col('attendance').insertOne(rec);
+      } catch (e) {
+        if (e.code === 11000) {
+          return stripId(await col('attendance').findOne({ activityId, name }));
+        }
+        throw e;
       }
-      const r2 = await pool.query(
-        'SELECT * FROM attendance WHERE activity_id=$1 AND name=$2', [activityId, name]
-      );
-      const row = r2.rows[0];
-      return { id: row.id, activityId: row.activity_id, name: row.name, createdAt: new Date(row.created_at).toISOString() };
+      return stripId(rec);
     },
     async listAttendance(activityId) {
-      await ensure();
-      const r = await pool.query(
-        'SELECT * FROM attendance WHERE activity_id=$1 ORDER BY created_at ASC', [activityId]
-      );
-      return r.rows.map((row) => ({
-        id: row.id, activityId: row.activity_id, name: row.name,
-        createdAt: new Date(row.created_at).toISOString(),
-      }));
+      const docs = await col('attendance').find({ activityId }).sort({ createdAt: 1 }).toArray();
+      return docs.map(stripId);
     },
   };
 }
 
 // ---------------------------------------------------------------------------
 async function createStore() {
-  const url = process.env.DATABASE_URL;
-  if (url) {
-    const store = createPgStore(url);
+  const uri = process.env.MONGODB_URI;
+  if (uri) {
+    const store = createMongoStore(uri);
     await store.init();
     return store;
   }
-  console.warn('[WARN] DATABASE_URL chua cau hinh, dang dung bo nho tam — du lieu mat khi restart.');
+  console.warn('[WARN] MONGODB_URI chua cau hinh, dang dung bo nho tam — du lieu mat khi restart.');
   return createMemoryStore();
 }
 

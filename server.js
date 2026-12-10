@@ -1,5 +1,5 @@
 // server.js — SMART INTERACTION (MVP)
-// Backend: Node.js + Express. Luu tru: Postgres (khi co DATABASE_URL)
+// Backend: Node.js + Express. Luu tru: MongoDB (khi co MONGODB_URI)
 // hoac bo nho tam (khi chua cau hinh) — xem src/store.js.
 
 const path = require('path');
