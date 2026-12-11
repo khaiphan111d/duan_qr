@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Quản trị — SMART INTERACTION</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/realtime.js"></script>
 </head>
-<body>
+<body class="admin-page">
 <div class="container">
-  <div class="card center">
+  <div class="card center admin-hero">
     <h1>Trang quản trị</h1>
     <p class="muted">SMART INTERACTION — dành cho người tổ chức</p>
     <p><a href="/">← Về trang chủ</a></p>
@@ -46,6 +49,12 @@
       </div>
     </div>
 
+    <div class="stats-grid">
+      <div class="stat-card"><span class="stat-num" id="statActivities">–</span><span class="stat-label">Hoạt động</span></div>
+      <div class="stat-card"><span class="stat-num" id="statParticipants">–</span><span class="stat-label">Người tham gia</span></div>
+      <div class="stat-card"><span class="stat-num stat-num--open" id="statOpen">–</span><span class="stat-label">Đang mở</span></div>
+    </div>
+
     <div class="card">
       <h2>Đổi mật khẩu</h2>
       <input id="cpCurrent" type="password" placeholder="Mật khẩu hiện tại" autocomplete="current-password">
@@ -74,7 +83,24 @@
 
     <div class="card">
       <h2>Hoạt động của bạn</h2>
-      <div id="actList"><p class="muted">Đang tải…</p></div>
+      <div class="filter-bar">
+        <input id="actSearch" placeholder="Tìm theo tiêu đề hoặc mã…" oninput="renderActList()">
+        <select id="filterType" onchange="renderActList()">
+          <option value="all">Tất cả loại</option>
+          <option value="quiz">Trắc nghiệm</option>
+          <option value="survey">Khảo sát</option>
+          <option value="poll">Bình chọn</option>
+          <option value="qa">Hỏi đáp</option>
+          <option value="attendance">Điểm danh</option>
+        </select>
+        <select id="filterStatus" onchange="renderActList()">
+          <option value="all">Tất cả trạng thái</option>
+          <option value="draft">Bản nháp</option>
+          <option value="open">Đang mở</option>
+          <option value="closed">Đã đóng</option>
+        </select>
+      </div>
+      <div id="actList"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
     </div>
 
     <div class="card hidden" id="detailCard">
@@ -82,6 +108,7 @@
       <p><span class="badge" id="detailType"></span> <span class="badge" id="detailStatus"></span></p>
       <p>Mã tham gia: <span class="big-code" id="detailCode"></span></p>
       <p class="center"><img class="qr" id="detailQr" alt="Mã QR tham gia"></p>
+      <p class="muted center hidden" id="qrErr">Không tải được mã QR, thử lại sau.</p>
       <p class="muted center" id="detailLink"></p>
       <p class="muted center" id="rtStatus"></p>
       <div class="row">
@@ -91,6 +118,9 @@
         <button class="small danger" onclick="deleteActivity()">Xóa</button>
         <button class="small secondary" onclick="refreshResults()">Xem kết quả</button>
         <button class="small" onclick="exportExcel()">Xuất Excel</button>
+        <button class="small secondary" onclick="copyJoinLink()">Sao chép link</button>
+        <button class="small secondary" onclick="copyJoinCode()">Sao chép mã</button>
+        <button class="small secondary" onclick="downloadQr()">Tải QR</button>
       </div>
 
       <div id="questionSection">
@@ -136,6 +166,7 @@
 <script>
 let token = localStorage.getItem('si_token') || '';
 let currentId = null;
+let currentCode = '';
 let charts = [];
 
 // --- Thoi gian thuc (Socket.IO) ---
@@ -239,19 +270,59 @@ function enterDash(user) {
   loadActivities();
 }
 
+let allActivities = [];
+
 async function loadActivities() {
   const r = await api('/api/activities');
   const d = await r.json();
   if (!r.ok) { logout(); return; }
+  allActivities = d.activities || [];
+  renderActList();
+  loadStats();
+}
+
+function renderActList() {
   const list = document.getElementById('actList');
-  if (!d.activities.length) { list.innerHTML = '<p class="muted">Chưa có hoạt động nào. Tạo hoạt động đầu tiên ở trên nhé.</p>'; return; }
-  list.innerHTML = d.activities.map(a =>
+  const q = (document.getElementById('actSearch').value || '').trim().toLowerCase();
+  const ft = document.getElementById('filterType').value;
+  const fs = document.getElementById('filterStatus').value;
+  const items = allActivities.filter(a => {
+    const okQ = !q || (a.title || '').toLowerCase().includes(q) || (a.code || '').toLowerCase().includes(q);
+    const okT = ft === 'all' || a.type === ft;
+    const okS = fs === 'all' || a.status === fs;
+    return okQ && okT && okS;
+  });
+  if (!allActivities.length) {
+    list.innerHTML = '<div class="empty-state"><h3>Chưa có hoạt động nào</h3><p class="muted">Tạo hoạt động đầu tiên để bắt đầu: nhập tiêu đề, chọn loại, thêm câu hỏi rồi mở hoạt động và chiếu mã QR cho cả lớp.</p><button onclick="document.getElementById(\'newTitle\').focus();document.getElementById(\'newTitle\').scrollIntoView({behavior:\'smooth\',block:\'center\'})">Tạo hoạt động đầu tiên</button></div>';
+    return;
+  }
+  if (!items.length) {
+    list.innerHTML = '<div class="empty-state"><h3>Không tìm thấy hoạt động</h3><p class="muted">Thử đổi từ khóa tìm kiếm hoặc bộ lọc khác nhé.</p><button class="secondary" onclick="clearActFilter()">Xóa bộ lọc</button></div>';
+    return;
+  }
+  list.innerHTML = items.map(a =>
     '<div class="item"><h3>' + esc(a.title) + '</h3>'
     + '<p><span class="badge">' + (TYPE_LABEL[a.type] || a.type) + '</span> '
     + '<span class="badge ' + a.status + '">' + (a.status === 'open' ? 'Đang mở' : a.status === 'closed' ? 'Đã đóng' : 'Bản nháp') + '</span> '
     + 'Mã: <b>' + a.code + '</b></p>'
     + '<button class="small" onclick="openDetail(\'' + a.id + '\')">Quản lý</button></div>'
   ).join('');
+}
+
+function clearActFilter() {
+  document.getElementById('actSearch').value = '';
+  document.getElementById('filterType').value = 'all';
+  document.getElementById('filterStatus').value = 'all';
+  renderActList();
+}
+
+async function loadStats() {
+  const r = await api('/api/stats');
+  if (!r.ok) return;
+  const d = await r.json();
+  document.getElementById('statActivities').textContent = d.activities ?? 0;
+  document.getElementById('statParticipants').textContent = d.participants ?? 0;
+  document.getElementById('statOpen').textContent = d.open ?? 0;
 }
 
 async function createActivity() {
@@ -275,6 +346,7 @@ async function openDetail(id) {
   const d = await r.json();
   if (!r.ok) return;
   const a = d.activity;
+  currentCode = a.code;
   rt.join(a.code); // vao phong Socket.IO cua hoat dong nay
   document.getElementById('detailCard').classList.remove('hidden');
   document.getElementById('detailTitle').textContent = a.title;
@@ -283,7 +355,7 @@ async function openDetail(id) {
   st.textContent = a.status === 'open' ? 'Đang mở' : a.status === 'closed' ? 'Đã đóng' : 'Bản nháp';
   st.className = 'badge ' + a.status;
   document.getElementById('detailCode').textContent = a.code;
-  document.getElementById('detailQr').src = '/api/activities/' + a.id + '/qr?' + Date.now();
+  loadQrImage();
   document.getElementById('detailLink').textContent = location.origin + '/join/' + a.code;
   document.getElementById('detailCard').scrollIntoView({ behavior: 'smooth' });
   const isQa = a.type === 'qa';
@@ -371,9 +443,9 @@ async function loadQaAdmin() {
   if (!d.questions.length) { box.innerHTML = '<p class="muted">Chưa có câu hỏi nào.</p>'; return; }
   box.innerHTML = d.questions.map(q =>
     '<div class="item"' + (q.hidden ? ' style="opacity:.55"' : '') + '>'
-    + '<p><b>' + esc(q.name) + '</b> <span class="muted">' + new Date(q.createdAt).toLocaleString('vi-VN') + '</span> • 👍 ' + q.votes + ' vote' + (q.hidden ? ' • <b>ĐÃ ẨN</b>' : '') + '</p>'
+    + '<p><b>' + esc(q.name) + '</b> <span class="muted">' + new Date(q.createdAt).toLocaleString('vi-VN') + '</span> • ' + q.votes + ' lượt vote' + (q.hidden ? ' • <b>ĐÃ ẨN</b>' : '') + '</p>'
     + '<p>' + esc(q.text) + '</p>'
-    + (q.answer ? '<p class="ok">💬 Trả lời: ' + esc(q.answer) + '</p>' : '')
+    + (q.answer ? '<p class="ok">Trả lời: ' + esc(q.answer) + '</p>' : '')
     + '<textarea id="qaAns_' + q.id + '" placeholder="Nhập câu trả lời…" style="margin-top:6px">' + esc(q.answer || '') + '</textarea>'
     + '<div class="row"><button class="small" onclick="answerQA(\'' + q.id + '\')">Trả lời</button>'
     + '<button class="small secondary" onclick="toggleHideQA(\'' + q.id + '\',' + (!q.hidden) + ')">' + (q.hidden ? 'Hiện lại' : 'Ẩn câu hỏi') + '</button>'
@@ -441,7 +513,7 @@ async function refreshResults() {
 async function exportExcel() {
   if (!currentId) return;
   const r = await fetch('/api/activities/' + currentId + '/export', { headers: { Authorization: 'Bearer ' + token } });
-  if (!r.ok) { alert('Không xuất được file Excel'); return; }
+  if (!r.ok) { showToast('Không xuất được file Excel'); return; }
   const blob = await r.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -464,6 +536,87 @@ async function loadAttendance() {
     + d.attendance.map(a => '<tr><td>' + esc(a.name) + '</td><td>' + new Date(a.createdAt).toLocaleString('vi-VN') + '</td></tr>').join('') + '</table>';
 }
 
+// --- Toast thong bao ---
+let toastTimer = null;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 2600);
+}
+
+// --- Ma QR: tai bang token (the <img> khong gui duoc Authorization) ---
+async function loadQrImage() {
+  const img = document.getElementById('detailQr');
+  const err = document.getElementById('qrErr');
+  err.classList.add('hidden');
+  img.classList.remove('hidden');
+  try {
+    const r = await fetch('/api/activities/' + currentId + '/qr', { headers: { Authorization: 'Bearer ' + token } });
+    if (!r.ok) throw new Error('qr');
+    const blob = await r.blob();
+    if (img.dataset.blobUrl) URL.revokeObjectURL(img.dataset.blobUrl);
+    const url = URL.createObjectURL(blob);
+    img.dataset.blobUrl = url;
+    img.src = url;
+  } catch (e) {
+    img.classList.add('hidden');
+    err.classList.remove('hidden');
+  }
+}
+
+// --- Sao chep / tai QR ---
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+async function copyJoinLink() {
+  if (!currentId) return;
+  const ok = await copyText(location.origin + '/join/' + currentCode);
+  showToast(ok ? 'Đã sao chép link tham gia!' : 'Không sao chép được, hãy copy tay nhé.');
+}
+
+async function copyJoinCode() {
+  if (!currentId) return;
+  const ok = await copyText(currentCode);
+  showToast(ok ? 'Đã sao chép mã ' + currentCode + '!' : 'Không sao chép được, hãy copy tay nhé.');
+}
+
+async function downloadQr() {
+  if (!currentId) return;
+  try {
+    const r = await fetch('/api/activities/' + currentId + '/qr', { headers: { Authorization: 'Bearer ' + token } });
+    if (!r.ok) throw new Error('qr');
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'qr-' + currentCode + '.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Đã tải mã QR!');
+  } catch (e) {
+    showToast('Không tải được mã QR, thử lại sau.');
+  }
+}
+
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 // Tu dong dang nhap lai neu da co token
@@ -479,5 +632,10 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 // Cap nhat truc tiep qua Socket.IO (rt) + polling du phong trong realtime.js;
 // khong con setInterval 5s co dinh o day nua.
 </script>
+<footer class="footer">
+  <p><b>SMART INTERACTION</b> — Nhóm K16C, Cao đẳng Công nghệ Thông tin &amp; Truyền thông đa phương tiện</p>
+  <p class="muted">Trường Cao đẳng Kỹ thuật – Công nghệ Vĩnh Phúc (VCET) • © 2026 SMART INTERACTION</p>
+</footer>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 </body>
 </html>

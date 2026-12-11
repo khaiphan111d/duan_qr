@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SMART INTERACTION — Tương tác số thông minh</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
 <header class="topbar">
@@ -25,11 +28,16 @@
   <section class="hero card center">
     <p class="hero-badge">Nền tảng tương tác số cho lớp học &amp; sự kiện</p>
     <h1>SMART INTERACTION</h1>
-    <p class="hero-sub">Kết nối nhanh – Tương tác thông minh – Dữ liệu tức thời</p>
+    <p class="hero-sub">Trắc nghiệm, khảo sát, bình chọn, hỏi đáp, điểm danh — làm ngay trên điện thoại.</p>
     <p class="hero-desc">Tạo trắc nghiệm, khảo sát, bình chọn, hỏi đáp và điểm danh bằng mã QR — người tham gia chỉ cần quét mã hoặc nhập mã là vào ngay, không cần cài ứng dụng.</p>
     <div class="row hero-cta">
       <button onclick="document.getElementById('tham-gia').scrollIntoView({behavior:'smooth'})">Tham gia ngay</button>
       <button class="secondary" onclick="location.href='/admin'">Vào trang quản trị</button>
+    </div>
+    <div class="hero-stats">
+      <span>Không cần cài app</span>
+      <span>Xem kết quả ngay</span>
+      <span>Dùng cho lớp học, sự kiện</span>
     </div>
   </section>
 
@@ -48,27 +56,22 @@
     <h2 class="section-title">5 loại hoạt động trên một nền tảng</h2>
     <div class="features">
       <div class="feature card">
-        <div class="feature-icon">📝</div>
         <h3>Trắc nghiệm</h3>
         <p class="muted">Câu hỏi một hoặc nhiều đáp án, chấm điểm tự động, xem điểm ngay sau khi nộp bài.</p>
       </div>
       <div class="feature card">
-        <div class="feature-icon">📋</div>
         <h3>Khảo sát</h3>
         <p class="muted">Thang điểm 1–5 và tự luận ngắn để thu thập ý kiến, mức độ hài lòng nhanh chóng.</p>
       </div>
       <div class="feature card">
-        <div class="feature-icon">📊</div>
         <h3>Bình chọn</h3>
         <p class="muted">Biểu quyết một phương án, xem tỉ lệ bình chọn cập nhật trực tiếp sau khi vote.</p>
       </div>
       <div class="feature card">
-        <div class="feature-icon">💬</div>
         <h3>Hỏi đáp</h3>
         <p class="muted">Người tham gia gửi câu hỏi, vote câu hỏi hay để đẩy lên đầu, admin trả lời trực tiếp.</p>
       </div>
       <div class="feature card">
-        <div class="feature-icon">✅</div>
         <h3>Điểm danh</h3>
         <p class="muted">Quét mã QR điểm danh tại lớp hoặc sự kiện, xác nhận ngay tên và giờ có mặt.</p>
       </div>

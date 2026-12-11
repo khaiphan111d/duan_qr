@@ -232,6 +232,33 @@ async function main() {
     }
   });
 
+  // --- Thong ke tong cho dashboard admin ---
+  // Tong hoat dong, so hoat dong dang mo, tong nguoi tham gia (so phien
+  // nop bai phan biet + so luot diem danh) cua tai khoan hien tai.
+  app.get('/api/stats', auth, async (req, res) => {
+    try {
+      const list = await store.listActivities(req.userId);
+      const sessions = new Set();
+      let attendanceCount = 0;
+      let open = 0;
+      for (const a of list) {
+        if (a.status === 'open') open++;
+        const rs = await store.listResponses(a.id);
+        rs.forEach((r) => sessions.add(r.sessionId));
+        const att = await store.listAttendance(a.id);
+        attendanceCount += att.length;
+      }
+      res.json({
+        activities: list.length,
+        open,
+        participants: sessions.size + attendanceCount,
+      });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: 'Loi may chu' });
+    }
+  });
+
   // --- Hoat dong (admin, can dang nhap) ---
   app.get('/api/activities', auth, async (req, res) => {
     const list = await store.listActivities(req.userId);
